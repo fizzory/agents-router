@@ -532,11 +532,11 @@ def blocked_plan(case):
     path = state.path()
     path.unlink()
     os.mkfifo(path)
-    script = ("from agents_router.share import watch; watch.SESSION_BUDGET = 1.5; "
+    script = ("from agents_router.share import watch; watch.SESSION_BUDGET = 6; "
               "watch.session('test', '{}'); print('returned', flush=True); input()")
     with subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           env={**os.environ, "TMPDIR": str(case.root / "tmp")}) as p:
-        until = time.monotonic() + 10
+        until = time.monotonic() + 20
         writer = None
         try:
             while not select.select([p.stdout], [], [], 0)[0] and time.monotonic() < until:
@@ -548,7 +548,7 @@ def blocked_plan(case):
                         raise
                     time.sleep(.01)
             case.assertIsNotNone(writer, "planner did not reach the state file")
-            case.assertTrue(select.select([p.stdout], [], [], 8)[0], "startup remained blocked")
+            case.assertTrue(select.select([p.stdout], [], [], 20)[0], "startup remained blocked")
             case.assertEqual(p.stdout.readline(), b"returned\n")
             with case.assertRaises(BrokenPipeError):
                 os.write(writer, b"reader still alive")

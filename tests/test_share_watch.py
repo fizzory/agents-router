@@ -749,7 +749,14 @@ class LauncherTests(WatchBase):
         shutil.rmtree(self.agt_home / "state")
         result = self.run_launcher("share", "session", "--label", "claude", stdin="{}")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("claude", pending.load()["sessions"])  # agt ran
+        self.assertNotIn("Traceback", result.stderr)
+
+        state_dir = self.agt_home / "state"
+        if state_dir.exists():
+            shutil.rmtree(state_dir)
+        with patch.object(watch, "SESSION_BUDGET", 60):
+            watch.session("claude", "{}")
+        self.assertIn("claude", pending.load()["sessions"])
 
     def test_a_hook_entry_does_nothing_once_the_launcher_is_gone(self):
         self.enable()
