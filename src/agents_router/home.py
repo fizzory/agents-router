@@ -68,8 +68,7 @@ def _logins(config: Config) -> dict[str, list[tuple[str, bool | None]]]:
 
 
 def _sharing() -> tuple[str | None, list[tuple[str, str]]]:
-    """The Sharing row (None when sharing was never turned on) and its next steps; a broken background watcher's
-    fix comes first, since nothing syncs on its own until it's fixed."""
+    """The Sharing row and the next step for outstanding decisions or repairs."""
 
     from agents_router.share import settings, state, watch
 
@@ -84,18 +83,12 @@ def _sharing() -> tuple[str | None, list[tuple[str, str]]]:
                      if key.startswith(("agents/", "skills/")) and record.get("version"))
     except state.StateError:
         return "on, but its records can't be read", [("Restore them", "agt doctor --fix")]
-    waiting = watch.wait_count(saved)  # as status counts them: the background watcher is one
+    waiting = watch.wait_count(saved)
     row = f"on, {shared} {'agent or skill' if shared == 1 else 'agents and skills'} shared"
     steps = []
     if waiting:
         row += f"; {waiting} wait{'s' if waiting == 1 else ''} for you"
-    problems = watch.watcher_problems(saved, check_loaded=False)
-    if problems:
-        fix = problems[0][0] if len(problems) == 1 else "repair"
-        steps.append((f"{fix.capitalize()} the background watcher", "agt doctor --fix"))
-    others = watch.wait_count(saved, watcher=False)
-    if others:
-        steps.append((f"See what agt share waits on ({others})", "agt share status"))
+        steps.append((f"See what agt share waits on ({waiting})", "agt share status"))
     return row, steps
 
 
@@ -166,8 +159,7 @@ def show() -> int:
         for i, piece in enumerate(shown):
             accounts += [", "] if i else []
             accounts.append(piece)
-    watcher = [step for step in share_steps if step[1] == "agt doctor --fix" and step[0].endswith("background watcher")]
-    steps = watcher + steps + [step for step in share_steps if step not in watcher] + job_steps
+    steps += share_steps + job_steps
     rows = [[ui.muted("Accounts"), accounts or ui.muted("no agent CLI found")],
             [ui.muted("Sharing"), sharing if sharing is not None else [ui.muted("off; "), ui.code("agt share enable --dry-run"),
                                                                         ui.muted(" shows what it would share")]],

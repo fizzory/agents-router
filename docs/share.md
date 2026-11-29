@@ -1,6 +1,6 @@
 # Sharing agents and skills between Claude Code, Codex, Kiro and Antigravity
 
-`agt share` keeps your agents and skills the same in every agent CLI you use. Write an agent in Claude Code and it appears in Codex, Kiro and your other Claude folders too, each in that CLI's own format. Edit it in any of them and the edit reaches the others on its own, within a minute (within seconds for a save in Claude Code).
+`agt share` keeps your agents and skills the same in every agent CLI you use. Write an agent in Claude Code and it appears in Codex, Kiro and your other Claude folders too, each in that CLI's own format. After an edit, run `agt share sync` to update the other copies.
 
 It covers your user folders today:
 
@@ -60,7 +60,7 @@ The options:
 | `--only ITEM=LABEL[,LABEL]` | Keep one item in these CLIs only. |
 | `--skip ITEM@LABEL` | Untick one cell of the table. Repeatable. |
 | `--resolve ITEM=LABEL` or `ITEM=skip` | Which copy wins for an item whose copies differ; `skip` doesn't share it, and every copy stays as it is. |
-| `--auto-copy on`, `off` or a list of kinds | Whether new items go to every CLI on their own (on by default), or wait for you to pick. |
+| `--auto-copy on`, `off` or a list of kinds | Copy eligible new items on the next `agt share sync` (on by default), wait for you to pick (off), or copy only the listed kinds. |
 | `--tool-widening allow-if-shell` or `skip` | Codex agents can't limit their tools. `allow-if-shell` (the default) copies the agents that have a shell anyway, so in Codex they get every tool; `skip` copies none that list tools. |
 | `--accept-suggested` | Take the suggested answer for every open choice. |
 
@@ -79,14 +79,14 @@ agt share repo remove ~/code/app --keep-copies
 `agt share enable --projects all-with-items` lists every repo your CLIs know (from Claude's and Codex's project lists) that has agents or skills, and `--projects <path>[,<path>]` lists the ones you name. A repo joins only that way; agt never adds one on its own. A session that starts in a repo with its own agents or skills says once that it isn't shared.
 
 - **What changes in a repo.** Skill links are relative, so a worktree's links stay inside it. Copies agt makes go in the repo's `.git/info/exclude`, so they never show in `git status` or get committed by accident. Your originals and their edits are ordinary files: agt never stages or commits anything, and your review is `git diff`.
-- **Worktrees** of a listed repo join by themselves, with the repo's picks. `agt config set share.worktrees command` makes them wait for `agt share repo add .` instead.
+- **Worktrees** of a listed repo join by themselves, with the repo's picks. `agt config set share.worktrees command` makes them wait for `agt share repo add .` instead. Each distinct listed real path has its own scope. Each additional worktree joins once. An all-repo command asks git once per family.
 - **Branches.** A copy agt made that's gone (after `git clean -X`, say) is made again. When a checkout or pull removes an original git has, its copies go to the backups and come back with it; one that holds an edit not yet written back stays. When a branch has no `.claude/agents` folder at all, the copies stay as they are until it's back.
-- **During a merge, rebase or cherry-pick,** agt leaves the repo alone and catches up afterwards.
+- **During a merge, rebase or cherry-pick,** agt leaves the repo alone until the next manual sync after git finishes. If Git cannot verify a checkout, sync skips it and reports why. In either case, `agt share repo remove <path> --remove-copies` leaves the repo listed and keeps its copies.
 - **Picks** for a repo's items are saved in its `.agt/settings.toml`, under `[share.targets]`. Inside a listed repo, `agt share pick`, `resolve`, `rm`, `mv` and `undo` act on that repo's item when it has one; `--repo <path>` names the repo from anywhere.
 - **Instructions.** A repo's instructions are its `AGENTS.md`, which Codex, Antigravity and Kiro read already. While [instructions](#sharing-instructions) share, a repo with `AGENTS.md` and no `CLAUDE.md` (at its root or in `.claude/`) gets a `CLAUDE.md` holding `@AGENTS.md`, so Claude Code reads it too. Like other copies, it goes in `.git/info/exclude`. agt takes it away when `AGENTS.md` goes, or instructions stop sharing, as long as it still holds only that line; once you add to it, it's yours.
 - **The CLIs and kinds a repo shares** are yours: a repo shares between one folder per CLI that your user folders share, and the kinds you share. `cli add` and `kinds add` reach every listed repo at once, and `cli remove` and `kinds remove` take that CLI or kind out of them too, with the same answer about agt's copies (see [Turning things off](#turning-things-off)).
 
-`agt share sync` and `status` cover every listed repo, with one line per repo, and so does the background watcher. Each repo keeps its own state and backups under `~/.agents-router/state/share/projects/`.
+`agt share sync` and `status` cover every listed repo, with one line per repo. Each repo keeps its own state and backups under `~/.agents-router/state/share/projects/`.
 
 ## Sharing instructions
 
@@ -109,13 +109,13 @@ Answer briefly. Use tabs in Go.
 
 A file takes part once it has the markers. `agt share adopt codex kiro` adds an empty block at the end of those folders' files (all folders without a label), and the next sync fills it. `agt share adopt claude --wrap` puts that file's own text inside the block instead, to start from what you have. `agt share status` lists the files without a block.
 
-An edit to the block in any file reaches the others; different edits are a conflict, and `agt share resolve instructions --prefer <label>` picks the version that wins. Claude's `@path` imports stay in their Claude file and never go to the other CLIs, and agt's own [delegation rules](delegation.md) block is never copied. Every write backs the file up first and keeps its mode and hard links.
+After editing the block in any file, run `agt share sync` to update the others. Different edits are a conflict, and `agt share resolve instructions --prefer <label>` picks the version that wins. Claude's `@path` imports stay in their Claude file and never go to the other CLIs, and agt's own [delegation rules](delegation.md) block is never copied. Every write backs the file up first and keeps its mode and hard links.
 
 `--instructions whole` (or `agt config set share.instructions whole`) shares whole files instead, and makes a missing one. `agt share kinds remove instructions` stops sharing them; every file keeps its text, and the `CLAUDE.md` files agt made in [listed repos](#repos) to point Claude Code at their `AGENTS.md` go to the backups.
 
 ## Sharing MCP servers
 
-MCP servers are off unless you turn them on: `agt share kinds add mcp`, or `--mcp on` with `enable` or `agt setup`. Then a server you add or change in one CLI's user settings reaches the others:
+MCP servers are off unless you turn them on: `agt share kinds add mcp`, or `--mcp on` with `enable` or `agt setup`. After adding or changing a server in one CLI's user settings, run `agt share sync` to update the others:
 
 | CLI | Where agt reads them | How agt writes them |
 |---|---|---|
@@ -143,7 +143,7 @@ Some servers don't go everywhere:
 - **Kiro** asks you once before it passes a `${VAR}` value to a server.
 - A server that logs in with OAuth needs that login once in each CLI.
 
-agt's own server (`agents-router`) is never shared. Every write backs up what was there first (for Claude, the server's own entry), reads the server back, and puts back what was there if it doesn't match. `agt share undo` doesn't cover MCP servers; their backups are in `~/.agents-router/state/share/backups/<run>/mcp/`. The session hook leaves Claude's writes to the background watcher, because two `claude` starts don't fit in a session start. MCP servers share between your user folders only, not repos. `agt share kinds remove mcp` stops sharing them; every CLI keeps the servers it has.
+agt's own server (`agents-router`) is never shared. Every write backs up what was there first (for Claude, the server's own entry), reads the server back, and puts back what was there if it doesn't match. `agt share undo` doesn't cover MCP servers; their backups are in `~/.agents-router/state/share/backups/<run>/mcp/`. MCP servers share between your user folders only, not repos. `agt share kinds remove mcp` stops sharing them; every CLI keeps the servers it has.
 
 ## Sharing hooks
 
@@ -180,7 +180,7 @@ agt keeps its entries' places in each hooks file, since Codex trusts hooks by th
 
 ## Sharing plugins
 
-Plugins are off unless you turn them on: `agt share kinds add plugins`, or `--plugins on` with `enable` or `agt setup`. Turning them on first shows what it would install. In a terminal it asks before installing anything; without one it exits 3 until you add `--yes`, and `--dry-run` only shows the plan. Once on, a plugin you install in one of your Claude Code or Codex folders is installed in the others, with that CLI's own commands: `claude plugin marketplace add` and `claude plugin install`, or `codex plugin marketplace add` and `codex plugin add`. agt then checks `plugin list` shows it. An install can take minutes, so in a terminal agt shows each one as it runs.
+Plugins are off unless you turn them on: `agt share kinds add plugins`, or `--plugins on` with `enable` or `agt setup`. Turning them on first shows what it would install. In a terminal it asks before installing anything; without one it exits 3 until you add `--yes`, and `--dry-run` only shows the plan. Once on, run `agt share sync` after installing a plugin in one of your Claude Code or Codex folders. The sync installs it in the others, with that CLI's own commands: `claude plugin marketplace add` and `claude plugin install`, or `codex plugin marketplace add` and `codex plugin add`. agt then checks `plugin list` shows it. An install can take minutes, so in a terminal agt shows each one as it runs.
 
 Each plugin is an item named `plugins/<name>@<marketplace>`:
 
@@ -191,9 +191,9 @@ Each plugin is an item named `plugins/<name>@<marketplace>`:
 
 Before a plugin goes to a folder, agt checks that the CLI can add the plugin's marketplace and load its parts. Then one of three things happens:
 
-- **It goes.** The next sync installs it. The session hook and a save leave installs to the background watcher, because an install clones a repo. A plugin's server that may log in with OAuth needs that login once in each CLI, and the sync says so.
+- **It goes.** The next sync installs it. A plugin's server that may log in with OAuth needs that login once in each CLI, and the sync says so.
 - **It stays put**, and the sync's report and `agt share status` say why. Either the CLI can't add the marketplace, or the CLI would load nothing of the plugin (a Claude Code mod in Codex, say), or the plugin comes with Codex (`openai-bundled`, for example). Kiro installs no plugins; [plugin parts](#sharing-plugin-parts) bring their skills and commands to it. Antigravity has its own plugins, which agt doesn't share to yet.
-- **It waits for your answer**, because installing it there would leave parts out or run its hooks without asking, or because it's already installed there for a project. The sync's report and `agt share status` list it with the commands that answer it, and the watcher sends a notification. `agt share pick plugins/<id> --in <label>` installs it as it is now. Your yes holds that list of gaps, so a later version that adds to them asks again. `--not-in <label>` keeps it out.
+- **It waits for your answer**, because installing it there would leave parts out or run its hooks without asking, or because it's already installed there for a project. The sync's report and `agt share status` list it with the commands that answer it. `agt share pick plugins/<id> --in <label>` installs it as it is now. Your yes holds that list of gaps, so a later version that adds to them asks again. `--not-in <label>` keeps it out.
 
 What each CLI loads from the other's plugins (checked against Claude Code 2.1 and Codex 0.164):
 
@@ -222,7 +222,7 @@ In a terminal, `apply` asks about each plugin, with the commands it would run an
 
 ## Sharing plugin parts
 
-Kiro installs no plugins, so the skills and commands inside your Claude Code plugins don't reach it. Plugin parts bring them there. They're off unless you turn them on with `agt share kinds add plugin-parts`, and they don't depend on [plugins](#sharing-plugins). That command runs a sync, which links them at once. `agt share enable` keeps that answer and leaves the build to the next sync or watcher run.
+Kiro installs no plugins, so the skills and commands inside your Claude Code plugins don't reach it. Plugin parts bring them there. They're off unless you turn them on with `agt share kinds add plugin-parts`, and they don't depend on [plugins](#sharing-plugins). That command runs a sync, which links them at once. `agt share enable` keeps that answer and leaves the build to the next sync.
 
 | Part of a plugin | In Kiro |
 |---|---|
@@ -276,16 +276,16 @@ A command whose name Kiro doesn't accept, or that has neither a description nor 
 | A skill and a command of one name in one plugin | The skill goes; the command doesn't, and `agt share status` notes it. |
 | Two skills of one name in one plugin | Neither goes, and a command of that name doesn't either; `agt share status` notes it. |
 
-**Keeping current.** While plugin parts are on, the watcher reads each Claude folder's `plugins/installed_plugins.json` and `settings.json`, so an install, an update or turning a plugin on or off reaches Kiro within a minute. A plugin whose version, install or files changed gets a new mirror, built next to the old one and swapped in by rename: Kiro never reads a half-written skill. A run where nothing changed builds and hashes nothing.
+**Keeping current.** A manual sync reads each Claude folder's plugin inventory. A plugin whose version, install or files changed gets a new mirror, built next to the old one and swapped in by rename: Kiro never reads a half-written skill. A run where nothing changed builds and hashes nothing.
 
-- **Session starts, saves and MCP server starts** never build a mirror, since a plugin can hold thousands of files. They keep the links as they are and leave the build to the watcher and `agt share sync`.
+- **Session checks** leave mirror contents unchecked. Run `agt share sync` to rebuild changed mirrors.
 - **A plugin uninstalled, off everywhere or installed only for a project now:** its links and its mirror go to the backups.
 - **A Claude folder whose plugin files agt can't read now** (Claude Code in the middle of an update, say): its plugins keep their mirrors and links as they were.
 - **A link agt can't move to the backups** (a Kiro folder you can't write to, say): its mirror stays, so the link still works, and the next run tries again.
 - **A Kiro skills folder that's missing now**, after agt linked parts or shared skills into it: agt doesn't make it again, and links or removes nothing there until it's back. Back, it gets its links again; none counts as one you deleted.
 - **A Kiro skills folder that is another CLI's folder, or agt's, under another name** (a link either way, such as `~/.kiro/skills` leading to `~/.claude/skills`): agt links nothing there, since the links would land in that CLI too, and it [waits for you](#what-waits-for-you). Made a folder of its own again, it gets its links again; none counts as one you deleted.
 
-**Edits.** A plugin's parts belong to the plugin. An edit to a linked skill through Kiro changes agt's mirror, never the plugin. The next sync or watcher run moves the edited mirror to the backups and builds it again from the plugin; an edit made while agt rebuilds the mirror goes to the backups too. To keep a change, make it in the plugin, or in a skill of your own under another name.
+**Edits.** A plugin's parts belong to the plugin. An edit to a linked skill through Kiro changes agt's mirror, never the plugin. The next sync moves the edited mirror to the backups and builds it again from the plugin; an edit made while agt rebuilds the mirror goes to the backups too. To keep a change, make it in the plugin, or in a skill of your own under another name.
 
 **Choosing where they go.** Each part is an item named `plugin-parts/<name>`:
 
@@ -330,17 +330,17 @@ These are never shared, and `agt share status` counts them as "not shared": hidd
 
 ## Everyday use
 
-Edit an agent or skill in any CLI. agt spreads the edit on its own ([below](#staying-in-sync-without-you)); `agt share sync` does it at once:
+After editing an agent or skill in any CLI, check the changes and sync them:
 
 ```text
 $ agt share status
-agt share  on, 3 changes to write
+agt share  on, 1 change to sync
 
   Folders   claude, claude-work, codex, kiro
   Shared    2 agents and skills in sync, 3 to write
-  Watcher   on, last run 1 min ago: nothing moved
+  Sync      manual
 
-`agt share sync` writes the changes now; the watcher does it within a minute.
+Run `agt share sync` to write the changes.
 $ agt share sync
 agt share sync  ✓ wrote 3 changes in 3 folders
 
@@ -351,7 +351,9 @@ agt share sync  ✓ wrote 3 changes in 3 folders
 
 `status` writes nothing. It exits 1 while there's a conflict, an item waiting to be deleted, or a frozen folder (below). A file saved less than 3 seconds ago waits for the next sync.
 
-`agt share status --user-only` checks only your user folders. It skips listed repos and their worktrees, so their conflicts and pending deletions do not affect the exit code. The macOS app uses `--user-only --json`, which returns an empty `repos` list when sharing is on.
+`agt share status --user-only` checks only your user folders. It skips listed repos and their worktrees, so their conflicts and pending deletions do not affect the exit code. The macOS app uses `--user-only --json --record-check`, which returns an empty `repos` list when sharing is on. Each entry in `grouped_attention` describes one decision and its fixes across the affected folders. `attention` keeps the individual entries.
+
+After 15 minutes, a manual sync from the macOS app continues in the background. Both windows offer **Retry**. If the earlier run still holds the lock, agt reports busy.
 
 - **The same edit in two places** writes nothing more. **Different edits** make a conflict: nothing is written for that item until you pick the winner.
 - **A new item** goes to every CLI at the next sync. With `auto_copy` off, it waits until you pick its targets.
@@ -365,7 +367,7 @@ agt share  on, 1 thing waits for you
 
   Folders   claude, claude-work, codex, kiro
   Shared    2 agents and skills in sync
-  Watcher   on, last run 1 min ago: nothing moved
+  Sync      manual
 
 Waiting for you
   ! agent reviewer, in claude-work and kiro
@@ -390,7 +392,7 @@ too: `{kind, enabled, unchanged: true}`. A sync report retains its `written` and
 `failed` arrays; exit 1 can mean a partially applied run, so inspect both arrays.
 
 Sharing writers take the settings lock before reading settings, then `apply.lock` before changing CLI copies.
-Background syncs use the same order without waiting. Backup, settings write and audit entries stay under the
+Backup, settings write and audit entries stay under the
 settings lock, including renamed picks. No path may acquire the settings lock while holding `apply.lock`.
 
 `agt share pick` in a terminal opens a grid of items by CLI: the arrow keys move, Space ticks or unticks a cell, `a` ticks and `n` unticks a whole row, Enter saves, and Esc or `q` quits without saving. The line under the grid names each change before you press Enter ("explorer leaves kiro"). By command:
@@ -403,34 +405,22 @@ agt share pick reviewer --only claude,codex  # these CLIs only
 
 `--not-in` and `--only` remove the copies agt made in the CLIs you leave out, with a backup; `--keep-copies` keeps them as your own files instead. Your originals are never removed, and a copy holding an edit the others don't have is always kept. Items are named bare (`reviewer`) when the name is unique, or as `agents/reviewer` and `skills/release-notes`.
 
-### Staying in sync without you
+### When to run `agt share sync`
 
-Turning sharing on also sets up what runs it without you:
+**Changes to sync** counts each item once. An agent that needs copies in three CLIs is one change. Run `agt share sync` to write the changes, or `agt share sync --dry-run` to preview them. An excluded item or a copy you deliberately removed stays out. Checks cover known plugin mirror and link changes. Sync checks the mirror contents too.
 
-| What | When it runs | Where |
-|---|---|---|
-| The background watcher | every minute, and when a shared agents or skills folder changes | macOS: a LaunchAgent, `~/Library/LaunchAgents/io.github.watcharagorn.agents-router.share.plist` |
-| A session-start entry | when a Claude Code session starts, resumes or compacts | each Claude folder's `settings.json` |
-| A save entry | when Claude Code writes or edits a file inside a shared folder, so the change spreads within seconds | each Claude folder's `settings.json` |
-| A catch-up | when agt's MCP server starts in any CLI | |
+**Waiting for you** lists decisions and repairs. For a new agent with auto-copy off, pick a target with `agt share pick reviewer --in codex`. A conflict lists the copies that differ and the command that picks a winner.
 
-Each of these syncs only when something moved since the last sync, never waits for another run, and never runs inside agt's workers. Changes inside `skills/synced` don't count, since agt never shares it and Claude Code rewrites it often. A run that changes nothing isn't logged. They all call `~/.agents-router/bin/agt-run`, a small launcher that records which Python and install agt runs from, so they don't depend on `PATH`. `agt setup`, `agt update` and an MCP server start rewrite it when agt moves.
+| Check or command | Folders covered |
+|---|---|
+| Session start in Claude Code or an opted-in Codex folder | Your user folders and the current checkout when it shares |
+| MCP server start | Cached results for your user folders and current checkout |
+| `agt share status` or `agt share sync` | Your user folders, listed repos and their included worktrees |
+| Either command with `--user-only` | Your user folders |
 
-For an app-owned install, `agt-run` calls the app's stable `bin/agt` instead of
-recording a Python version. Hooks and the watcher follow `current` after an update.
-Running jobs and their private hooks keep their physical runtime until they finish.
+A session reports new changes on first detection and repeats the same notice at most once a day. A busy or timed-out check leaves the last result in place. Startup stops the check at its deadline. MCP reads the last completed check. An unchecked scope has no count yet. A freshly edited agent, skill or instruction file keeps its scope’s previous count until the edit settles. Status and Settings mark that check incomplete and show the last completed counts when available. Workers skip the check. On macOS and Linux, run `agt config set share.codex_session true` and trust the entry in Codex's `/hooks` to enable the Codex session check. `agt doctor --fix` repairs the launcher and session entries. A session or MCP start unloads the old watcher if its plist is present. An explicit setup, update or `agt doctor --fix` removes the old save entries. If the hooks file has multiple hard links, the command reports its path and leaves it for you to edit.
 
-At a session start, Claude Code gets one line when there's something to say: what arrived in that folder since your last session there, and what waits for you (a conflict, say, with the command that fixes it). Nothing at all otherwise. A session that's already open doesn't load agents or skills that arrive later; that's how every CLI works. The watcher also posts a macOS notification for a new conflict, an item waiting to be deleted, a frozen folder, a write that keeps failing or a plugin waiting for your answer, at most once an hour.
-
-agt adds its entries after yours and never changes your own; it backs `settings.json` up to `~/.agents-router/state/share/backups/hooks/` first. A Codex session entry is off by default, because Codex asks you to trust each hook in `/hooks`: `agt config set share.codex_session true` adds one to `~/.codex/hooks.json`. Other switches: `agt config set share.push_on_save false` drops the save entry, `share.watcher false` removes the watcher, and `share.notify false` stops the notifications. Each takes effect at once. `agt share disable` removes all of it.
-
-`agt share status` shows the watcher's last run. When it stopped, the next session start restarts it, and `agt doctor --fix` reinstalls it along with the launcher and the entries. `agt share badge` prints `share:2!` while two things wait for you, and nothing otherwise, for your status line:
-
-```bash
-badge=$(agt share badge 2>/dev/null)   # in your statusline-command.sh
-```
-
-There's no watcher on Linux or Windows yet. On Linux, session starts, saves and MCP server starts catch up instead; on Windows, MCP server starts do. `agt share sync` works everywhere.
+`agt share badge` reads the last check. It prints `share:2!` for two waits, `share:3` for three changes with no waits, and nothing at zero. `agt share status --record-check` refreshes the badge. After a manual write, the next session in a receiving folder names the items that arrived since the previous session there.
 
 ### Removing, renaming and undoing
 
@@ -450,7 +440,7 @@ agt share cli list                      # the folders sharing, and the others ag
 agt share cli add codex                 # share one more; it's filled at once
 agt share cli remove kiro --keep-copies
 agt share kinds remove skills --remove-copies
-agt share disable                       # stop sharing; every copy stays, the watcher and entries go
+agt share disable                       # stop sharing; every copy stays, session entries go
 agt share disable --remove-copies       # also remove the copies agt made
 ```
 
@@ -463,10 +453,10 @@ A turn-off that arrives by editing the settings file has nobody to answer, so ag
 - **Backups.** Before agt replaces or removes anything, it copies it to `~/.agents-router/state/share/backups/<run>/`. A removal moves the file or link there, so nothing is ever deleted outright. Each run's `manifest.json` lists every change and its backup; `agt share undo` reads them.
 - **No lost edits.** agt reads each copy again just before writing it, and skips the item for this run if it changed meanwhile. It reads each write back and puts the backup back on a mismatch. A run that was cut off is finished from its journal at the start of the next one.
 - **One run at a time** per set of folders.
-- **A mass delete freezes.** When more than 3 of the copies agt made in one folder disappear at once, and more than a quarter of them, agt deletes nothing there until you say: `agt share sync --allow-deletes <label>` (you meant it) or `agt share sync --refill <label>` (put them back). Either applies to that run only.
+- **A mass delete freezes.** When more than 3 of the copies agt made in one folder disappear at once, and more than a quarter of them, agt deletes nothing there until you answer. Run `agt share sync --allow-deletes <label>` to accept the deletions or `agt share sync --refill <label>` to put the copies back. Run it inside the shared repo or worktree whose folder froze. Outside a shared checkout, the answer applies to your user folders. Use `--user-only` to answer for your user folders from anywhere. Each answer lasts one run.
 - **Git repos.** When a CLI folder is a git repo (`~/.claude` often is), the copies agt makes there go in one marked block of that repo's `.git/info/exclude`, so they don't show in `git status`. Nothing is committed.
 - **Not in workers.** agt's own subagent workers never write share copies.
-- **Never in the way.** agt's session and save entries always exit 0, print nothing unless there's something to say, and do nothing once agt is gone. When the launcher's Python is gone, the session line says how to reinstall.
+- **Never in the way.** agt's session entries always exit 0, print nothing unless there's something to say, and do nothing once agt is gone. When the launcher's Python is gone, the session line says how to reinstall.
 
 Every run that writes is one line in agt's log, with each write and backup: see [the log](configuration.md#the-log).
 
@@ -490,7 +480,6 @@ Every run that writes is one line in agt's log, with each write and backup: see 
 | A plugin's parts agt couldn't build for Kiro | you fix it | `agt share sync` (tries again) |
 | A Kiro skills folder that is another CLI's folder, or agt's, under another name | you fix it | make it a folder of its own, then `agt share sync` |
 | `plugin-parts.json` damaged, or written by a newer agt | you fix it | remove the file (the next sync builds the mirrors again), or update agt |
-| The background watcher stopped | an agent can do it | `agt doctor --fix` |
 
 The same list is in `agt share status --json` (`attention`, each entry with `kind`, `item`, `who`, `message` and `fix`) and in `~/.agents-router/state/share/attention.json`, which each writing run updates.
 
@@ -518,7 +507,7 @@ kinds = ["agents", "skills"]
 plugin_parts = true                   # your plugins' skills and commands linked into Kiro (agt share kinds add plugin-parts)
 tool_widening = "allow-if-shell"
 auto_copy = true                      # or false, or a list of kinds
-codex_session = true                  # the switches are written only when they differ from the default
+codex_session = true                  # check for changes at the start of a Codex session
 
 [[share.folders]]
 cli = "claude"
@@ -537,4 +526,4 @@ path = "/Users/you/.claude-work"
 "deck@tools" = { codex = "3f2a9c1e7b04" }
 ```
 
-`agt share settings` lists each setting, where it comes from and the command that changes it. Some are plain values: `agt config set share.auto_copy off`, `share.tool_widening skip`, and the switches `share.watcher`, `share.push_on_save`, `share.notify` and `share.codex_session` (true or false). The others change with the commands above, because changing them makes or removes copies. See [Configuration](configuration.md).
+`agt share settings` lists each setting, where it comes from and the command that changes it. Use `agt config set share.auto_copy off` to pick targets for new items, or `agt config set share.codex_session true` to enable the Codex session check. Older settings files can contain `watcher`, `push_on_save` and `notify`. agt ignores those switches and drops them the next time it saves the file. See [Configuration](configuration.md).

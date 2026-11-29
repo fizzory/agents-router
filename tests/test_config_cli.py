@@ -513,6 +513,15 @@ class UnsetTests(ConfigBase):
 
 
 class ShareSettingsTests(ConfigBase):
+    def test_auto_copy_help_names_next_manual_sync(self):
+        _, shown = self.json("config", "show")
+        row = next(row for row in shown["settings"] if row["key"] == "share.auto_copy")
+        guide = (Path(__file__).resolve().parents[1] / "docs/share.md").read_text()
+        option = next(line for line in guide.splitlines() if line.startswith("| `--auto-copy on`"))
+        for text in (row["description"], option):
+            with self.subTest(text=text):
+                self.assertIn("next agt share sync", text.replace("`", ""))
+
     def test_share_settings_lists_each_with_the_command_that_changes_it(self):
         self.user_file.write_text("[share]\nenabled = true\nauto_copy = false\n", encoding="utf-8")
         code, shown = self.json("share", "settings")

@@ -304,13 +304,10 @@ launcher_prefix() {
 }
 
 install_agt() {
-  # No background watcher: its launchd label is the same as your real one's. Set again on each install, since an
-  # uninstall test removes ~/.agt.
   # shellcheck disable=SC1091
   (
     source "$DIR/env.sh" >/dev/null
     uv tool install --force --reinstall --managed-python "$REPO" >/dev/null && agt --version
-    agt config set share.watcher false >/dev/null && agt config set share.notify false >/dev/null
   )
 }
 

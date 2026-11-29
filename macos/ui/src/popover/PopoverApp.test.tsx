@@ -5,6 +5,7 @@ import { cssTime } from '../shared/motion';
 import { SKELETON_ROWS_KEY } from '../../logic/skeleton.js';
 import { media, resizeObservers } from '../test/dom';
 import { envelope, fakeApi, hide, NOW, renderPopover, row, show, updateStatus, usage } from '../test/popover';
+import { PopoverApp } from './PopoverApp';
 import failures from '../../../../tests/fixtures/popover/update-failures.json';
 import popoverStyles from './popover.css?raw';
 import sharedStyles from '../shared/shared.css?raw';
@@ -1088,9 +1089,9 @@ describe('fresh usage, motion and lifetime', () => {
     await act(async () => { await Promise.resolve(); });
     expect(sizes().at(-1)).toMatchObject({ height: 60, durationMs: cssTime('--panel-resize-time') });
     const observer = resizeObservers.at(-1)!;
-    expect(observer.observed.size).toBe(6);
+    expect(observer.observed.size).toBe(7);
     unmount();
-    expect(unlistened.sort()).toEqual(['account-checks-status', 'popover-status', 'update-status', 'usage-updated']);
+    expect(unlistened.sort()).toEqual(['account-checks-status', 'popover-status', 'share-sync-status', 'update-status', 'usage-updated']);
     expect(observer.disconnected).toBe(true);
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.keyDown(document, { key: 'q', metaKey: true });
@@ -1323,5 +1324,52 @@ describe('S6 shared account-check controller', () => {
     expect(checking.querySelector('.skeleton-bar')?.getAttribute('aria-hidden')).toBe('true');
     expect(checking.querySelector('.visually-hidden')?.textContent).toBe('Checking…');
     expect(row('claude:claude-unknown')!.querySelector('.turning-icon')).toBeNull();
+  });
+});
+
+
+describe('user folder sync', () => {
+  it('hides a retained failure on focused mount over a zero cache', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { api, sync } = fakeApi(envelope(null));
+    api.getShareSyncStatus.mockResolvedValue({ run_id: 3, phase: 'failed', reason: 'Old failure' });
+    api.getSharePending.mockResolvedValue({ to_sync: 0, waits: 0 });
+    render(<PopoverApp api={api} />);
+    await act(async () => {});
+    expect(api.getSharePending).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    sync({ run_id: 4, phase: 'failed', reason: 'New failure' });
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+  it('reads the user cache on open, links waits to Sharing, applies the result and rereads on reopen', async () => {
+    const { api, sync } = await renderPopover();
+    hide();
+    api.getSharePending.mockClear();
+    api.getSharePending.mockResolvedValue({ to_sync: 3, waits: 2 });
+    show();
+    await act(async () => {});
+    expect(screen.getByText('User folders · 3 to sync')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '2 waiting' }));
+    expect(api.openSettings).toHaveBeenCalledWith({ waiting: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Sync user folders' }));
+    sync({ run_id: 1, phase: 'syncing' });
+    fireEvent.click(screen.getByRole('button', { name: 'Syncing…' }));
+    expect(api.shareSync).toHaveBeenCalledTimes(1);
+    sync({ run_id: 1, phase: 'synced', pending: { to_sync: 0, waits: 1 } });
+    expect(screen.getByRole('button', { name: '1 waiting' })).toBeTruthy();
+    expect(document.querySelector('.share-pending-text')?.textContent).toBe('User folders');
+    sync({ run_id: 1, phase: 'idle' });
+    expect(screen.getByRole('button', { name: '1 waiting' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sync user folders' })).toBeNull();
+    expect(api.getSharePending).toHaveBeenCalledTimes(1);
+    sync({ run_id: 2, phase: 'partial', written: 2, failed: 1, pending: { to_sync: 0, waits: 0 } });
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    hide();
+    api.getSharePending.mockResolvedValue(null);
+    show();
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: '1 waiting' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(api.getSharePending).toHaveBeenCalledTimes(2);
   });
 });

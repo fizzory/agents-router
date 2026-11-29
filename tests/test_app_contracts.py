@@ -20,7 +20,7 @@ from test_share_plan import MacCopy
 from test_share_sync import YES
 
 from agents_router import account_check, cli, config, jobs, levels, profiles, settings_write, synclog, usage_snapshot
-from agents_router.share import apply, settings as share_settings
+from agents_router.share import apply, scope, settings as share_settings
 
 
 class SettingsContractTests(ConfigBase):
@@ -457,13 +457,23 @@ class ConcurrentWriterTests(ConfigBase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.user_file.read_bytes(), before)
 
+    def test_quiet_sync_skips_a_busy_apply_lock_without_writing(self):
+        folder = self.prepare_sharing()
+        scope.add(self.root / "removed-checkout")  # even pruning the user repo list is a write
+        with apply.lock([folder]):
+            before = listing(self.root)
+            result = subprocess.run([sys.executable, "-m", "agents_router", "share", "sync", "--quiet"],
+                                    cwd=self.project, capture_output=True, text=True, timeout=5)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+            self.assertEqual(listing(self.root), before)
+
     def prepare_sharing(self):
         self.write_config()
         folder = self.user_home / ".claude"
         source = folder / "skills" / "example" / "SKILL.md"
         source.parent.mkdir(parents=True)
         source.write_text("---\nname: example\ndescription: Example skill\n---\nExample.\n")
-        share_settings.save(share_settings.Settings(enabled=True, watcher=False, push_on_save=False,
+        share_settings.save(share_settings.Settings(enabled=True,
             folders=[share_settings.Folder("claude", folder, "claude")]))
         # Baseline includes this initial save's audit entries; assert only later writes below.
         return folder
@@ -476,7 +486,7 @@ class ConcurrentWriterTests(ConfigBase):
                     ["accounts", "disable", "a2", "--json"],
                     ["share", "pick", "skills/example", "--only", "claude", "--json"],
                     ["share", "kinds", "add", "mcp", "--json"],
-                    ["config", "set", "share.notify", "false", "--user", "--json"]]
+                    ["config", "set", "share.codex_session", "true", "--user", "--json"]]
         processes = []
         with settings_write.locked():
             before = self.user_file.read_bytes()
@@ -497,9 +507,9 @@ class ConcurrentWriterTests(ConfigBase):
         self.assertFalse(loaded.runtime("claude").find("a2").enabled)
         self.assertEqual(share_settings.load().only["skills/example"], ["claude"])
         self.assertTrue(share_settings.load().mcp)
-        self.assertFalse(share_settings.load().notify)
+        self.assertTrue(share_settings.load().codex_session)
         new_entries = list(synclog.entries())[:len(list(synclog.entries())) - baseline]
-        self.assertTrue({"job_retention_days", "claude.accounts.a2.enabled", "share.targets.skills/example.only", "share.mcp", "share.notify"}
+        self.assertTrue({"job_retention_days", "claude.accounts.a2.enabled", "share.targets.skills/example.only", "share.mcp", "share.codex_session"}
                         <= {entry.get("key") for entry in new_entries})
         backups = list((self.home / "state" / "backups" / "settings").iterdir())
         self.assertEqual(len(backups) - backups_before, 5)
@@ -560,6 +570,10 @@ class GoldenFixtureTests(unittest.TestCase):
         self.assertIn("written", fixtures["share-kinds-add.json"])
         self.assertFalse(fixtures["share-status-off.json"]["enabled"])
         self.assertTrue(fixtures["share-status-waiting.json"]["attention"])
+        incomplete = fixtures["share-status-incomplete.json"]
+        self.assertIs(incomplete["check_complete"], False)
+        self.assertIsInstance(incomplete["last_checked_at"], (int, float))
+        self.assertEqual(incomplete["waits"], fixtures["share-status-waiting.json"]["waits"])
         entries = fixtures["activity-log.json"]["entries"]
         self.assertTrue(any(row["type"] == "setting" and "old" in row and "new" in row for row in entries))
         self.assertTrue(any(row["type"] == "refused" and row["line"] == 2 for row in entries))

@@ -14,9 +14,6 @@ writes only that file's `[share.targets]`.
     kinds = ["agents", "skills"]
     tool_widening = "allow-if-shell"
     auto_copy = true                      # or false, or a list of kinds
-    watcher = true                        # the background watcher (macOS); written only when it's off
-    push_on_save = true                   # a save in Claude Code spreads at once
-    notify = true                         # macOS notifications for conflicts and the like
     codex_session = false                 # agt's session-start entry in Codex's hooks.json
     instructions = "block"                # share agt's block of each CLI's instruction file ("off" by default)
     worktrees = "command"                 # a listed repo's worktrees join by `agt share repo add .` ("auto" by default)
@@ -53,8 +50,8 @@ from agents_router.share import codex_toml, model, toolmap
 
 KINDS = ("agents", "skills")
 TARGET_KINDS = (*KINDS, "mcp", "plugins", "plugin-parts")  # what `[share.targets]` keys name: items, MCP servers, plugins and their parts
-# On/off switches for the background side (see triggers.py), with their defaults. Saved only when they differ.
-SWITCHES = {"watcher": True, "push_on_save": True, "notify": True, "codex_session": False}
+RETIRED = levels.RETIRED_SHARE_KEYS
+SWITCHES = {"codex_session": False}
 INSTRUCTIONS = ("off", "block", "whole")  # see instructions.py
 WORKTREES = ("auto", "command")  # a listed repo's worktrees join by themselves, or by `agt share repo add`
 
@@ -80,9 +77,6 @@ class Settings:
     off: set[str] = field(default_factory=set)  # "<kind>/<name>" items that aren't shared
     not_in: dict[str, list[str]] = field(default_factory=dict)  # "<kind>/<name>" -> labels you unticked
     only: dict[str, list[str]] = field(default_factory=dict)  # "<kind>/<name>" -> the only labels it goes to
-    watcher: bool = True
-    push_on_save: bool = True
-    notify: bool = True
     codex_session: bool = False
     instructions: str = "off"
     worktrees: str = "auto"
@@ -162,7 +156,7 @@ def _settings(data: Any) -> Settings:
     if not isinstance(data, dict):
         raise ValueError("must be a table")
     known = {"enabled", "kinds", "tool_widening", "auto_copy", "folders", "targets", "instructions", "worktrees", "mcp",
-             "hooks", "hook_approvals", "plugins", "plugin_approvals", "plugin_parts", *SWITCHES}
+             "hooks", "hook_approvals", "plugins", "plugin_approvals", "plugin_parts", *SWITCHES, *RETIRED}
     unknown = sorted(set(data) - known)
     if unknown:
         raise ValueError(f"unknown key {unknown[0]}")
@@ -334,12 +328,22 @@ def _save(settings: Settings, location: Path | None = None, *, log_changes: bool
     if not rendered and not location.exists():
         return location
     # Compare the owned tables before creating a backup or log for a no-op.
-    new_text = levels.replacing_tables(before, ours, rendered)
+    new_text = levels.replacing_tables(levels.for_save(location, before), ours, rendered)
     if new_text == before:
         return location
     synclog.notice_file(location, level, workspace)
     backup = settings_write.backup(location, level)
     levels.write(location, new_text)
+    from agents_router.share import pending
+
+    # Item picks and user-only kinds leave independent repo checks valid.
+    changed_for_repos = False
+    if not project:
+        old_share = tomllib.loads(before).get("share", {})
+        new_share = tomllib.loads(new_text).get("share", {})
+        changed_for_repos = any(old_share.get(k) != new_share.get(k) for k in
+                                ("enabled", "folders", "kinds", "auto_copy", "tool_widening", "instructions", "worktrees"))
+    pending.invalidate(None if changed_for_repos else current)
     if log_changes:
         old = synclog._flat(tomllib.loads(before))
         new = synclog._flat(tomllib.loads(new_text))

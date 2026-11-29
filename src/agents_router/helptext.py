@@ -1,7 +1,7 @@
 """agt's argument parser: help people can scan, and errors in one shape with a did-you-mean.
 
 `agt --help` and `agt share --help` are pages of their own, with the commands in groups and a few
-examples; the commands that hosts and the watcher run are named on one line at the end. Every other
+examples; the commands that hosts run are named on one line at the end. Every other
 command's help is argparse's, drawn by rich-argparse for a person at a terminal. A mistake on the command
 line prints what's wrong, the closest command when there is one, and how to get help, on stderr with
 exit 2 (hooks pass 2 through, so it never changes).
@@ -17,7 +17,7 @@ from typing import Any
 
 from agents_router import ui
 
-# Commands people don't type: hosts, the watcher and status lines run them.
+# Commands people don't type: hosts and status lines run them.
 INTERNAL = {"_runner", "hook", "mcp", "hook-run", "session", "saved", "watch", "badge"}
 
 ROOT = {
@@ -112,6 +112,8 @@ SHARE = {
     "examples": [
         ("agt share enable --dry-run", "See the plan; nothing is written"),
         ("agt share status --user-only", "Check only your user folders, as the macOS app does"),
+        ("agt share sync --user-only", "Write changes in your user folders"),
+        ("agt share status --record-check", "Refresh the cached counts"),
         ("agt share pick dana --not-in kiro", "Take one agent out of one CLI"),
         ("agt share undo dana --in kiro", "Bring that copy back"),
         ("agt share kinds add plugins", "Install plugins between Claude Code and Codex"),
@@ -119,7 +121,7 @@ SHARE = {
     ],
     "footer": [
         [ui.bold("Names"), "  dana, or agents/<name>, skills/<name>, plugins/<name>@<marketplace>, plugin-parts/<name>"],
-        [ui.muted("Your CLIs and the watcher run these, not you:"), " session, saved, watch. ",
+        [ui.muted("At session start:"), " session. ",
          ui.muted("For a status line:"), " badge"],
     ],
 }

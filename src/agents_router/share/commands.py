@@ -18,10 +18,7 @@ replace or remove goes to the backups first. Nothing writes inside agt's own
 workers, and a command that needs a choice it wasn't given exits 3 with
 `needs_choice` instead of asking an agent.
 
-Turning sharing on also sets up what runs it without you (triggers.py): the
-background watcher, and agt's session-start and save entries in each Claude
-folder. `watch`, `session` and `saved` are what those run (watch.py), and
-`badge` prints a short marker for a status line.
+Turning sharing on installs the session checks. `badge` reads their cached result.
 
 A repo you list with `repo add` is a scope of its own (scope.py): `sync`,
 `status` and `enable --projects` cover every listed repo and its worktrees,
@@ -31,6 +28,7 @@ and an item command run inside a listed repo acts on that repo's item.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import difflib
 import json
@@ -43,19 +41,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from agents_router import helptext, hosts, settings_write, synclog, ui
-from agents_router.config import default_primary, load_config
+from agents_router.config import Config, default_primary, load_config
 from agents_router.share import (
     apply, attention, engine, gitexclude, hooks, instructions, mcp, model, plugin_parts, plugin_view, plugins, names, normalize, picker,
-    plan as planner, providers, scope,
+    pending, plan as planner, providers, scope,
     settings, state, status_view, toolmap, triggers,
 )
 from agents_router.share.providers import _short as short
 
 SUPPORTED_KINDS = settings.KINDS
 LATER_KINDS = ("commands",)
-# Runs started by these leave the slow writes to later: `claude mcp` starts and plugin installs don't fit a session
-# hook's few seconds.
-MCP_LATER_TRIGGERS = ("session", "save", "mcp-start")
 IN_WORKER = "agt share doesn't write inside agt's workers; run it from your own terminal or session."
 NOT_ENABLED = "agt share isn't enabled yet. `agt share enable --dry-run` shows what it would do."
 TURNED_OFF = "agt share is off. `agt share enable` turns it on again, with your saved answers."
@@ -66,7 +61,8 @@ def _say_off(args: argparse.Namespace) -> None:
 
     turned_off = bool(settings.load().folders)
     if getattr(args, "json", False):
-        _print({"enabled": False, "message": TURNED_OFF if turned_off else NOT_ENABLED})
+        counts = {"to_sync": 0, "waits": 0, "grouped_attention": [], "to_write": 0, "repos": []} if args.share_command == "status" else {}
+        _print({"enabled": False, "message": TURNED_OFF if turned_off else NOT_ENABLED, **counts})
     elif turned_off:
         ui.out([ui.bold("agt share"), "  off; your answers are saved"],
                *ui.columns([[ui.muted("Turn it on again"), ui.cmd("agt share enable")]], gap=6))
@@ -120,12 +116,15 @@ def add_parser(subparsers) -> None:
     sync = actions.add_parser("sync", help="Make every copy match again, from your saved settings.")
     sync.add_argument("--dry-run", action="store_true", help="Show what the sync would do; write nothing.")
     sync.add_argument("--allow-deletes", action="append", default=[], metavar="LABEL",
-                      help="A frozen folder: many items disappeared from it at once, and you meant it. This run only.")
+                      help="Accept the deletions in a frozen folder for this run. Applies to the current shared checkout "
+                           "or, outside one, your user folders.")
     sync.add_argument("--refill", action="append", default=[], metavar="LABEL",
-                      help="A frozen folder: put back the copies that disappeared from it. This run only.")
+                      help="Put back missing copies in a frozen folder for this run. Applies to the current shared "
+                           "checkout or, outside one, your user folders.")
     sync.add_argument("--json", action="store_true")
-    sync.add_argument("--if-stale", action="store_true", help="Only when something moved since the last sync.")
-    sync.add_argument("--quiet", action="store_true", help="Print nothing (a background run).")
+    sync.add_argument("--user-only", action="store_true", help="Sync only your user folders. Skip listed repos and worktrees.")
+    sync.add_argument("--if-stale", action="store_true", help=argparse.SUPPRESS)
+    sync.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     sync.add_argument("--trigger", default="command", help=argparse.SUPPRESS)
     hook_run = actions.add_parser("hook-run", help=argparse.SUPPRESS)  # the launcher runs hook_run.py directly
     plugins_parser = actions.add_parser("plugins", help="Plugins on in one CLI that another could install; `apply` installs "
@@ -138,18 +137,19 @@ def add_parser(subparsers) -> None:
     plugins_apply.add_argument("--yes", action="store_true", help="Install the plugins you named without asking.")
     plugins_apply.add_argument("--json", action="store_true")
     hook_run.add_argument("hook_args", nargs=argparse.REMAINDER)
-    watch = actions.add_parser("watch", help="One run of the background watcher (the LaunchAgent runs it every minute).")
-    watch.add_argument("--once", action="store_true", help="Run once and exit (the only mode).")
-    watch.add_argument("--quiet", action="store_true")
-    session = actions.add_parser("session", help="What a CLI's session-start entry runs: catch up, then say what waits.")
+    watch = actions.add_parser("watch", help=argparse.SUPPRESS)
+    watch.add_argument("--once", action="store_true", help=argparse.SUPPRESS)
+    watch.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
+    session = actions.add_parser("session", help="What a CLI's session-start entry runs: check for changes and say what waits.")
     session.add_argument("--label", help="The folder whose session this is.")
     session.add_argument("--event", default="SessionStart", help=argparse.SUPPRESS)
-    actions.add_parser("saved", help="What Claude Code's save entry runs: a save in a shared folder starts a sync.")
-    actions.add_parser("badge", help="Print share:N! when N things wait for you, else nothing (for a status line).")
+    actions.add_parser("saved", help=argparse.SUPPRESS)
+    actions.add_parser("badge", help="Show the cached count of waits or changes for a status line.")
     shown = actions.add_parser("settings", help="Every share setting, where it comes from and the command that changes it.")
     shown.add_argument("--json", action="store_true")
     status = actions.add_parser("status", help="What's in sync, what differs and what waits for you; writes nothing.")
     status.add_argument("--user-only", action="store_true", help="Check only your user folders. Skip listed repos and worktrees.")
+    status.add_argument("--record-check", action="store_true", help="Save this check for the badge and app.")
     status.add_argument("--diff", action="store_true", help="Show how the copies of each conflict differ.")
     status.add_argument("-v", "--verbose", action="store_true", help="Name the plugin skills and commands left out of Kiro.")
     status.add_argument("--json", action="store_true")
@@ -351,17 +351,18 @@ def _command_line(args: argparse.Namespace, digest: str) -> str:
 
 
 def _folders(config: Any, explicit: list[tuple[str, Path]] | None, no_agy: bool,
-             saved: settings.Settings | None) -> tuple[list[providers.Candidate], list[providers.Provider]]:
+             saved: settings.Settings | None, *,
+             counts: bool = True) -> tuple[list[providers.Candidate], list[providers.Provider]]:
     """The folder rows and the ones sharing: the flags, else the saved folders, else the suggested ones.
 
-    A saved folder keeps sharing when its CLI's binary isn't found, so a run with a smaller PATH (the
-    watcher's) sees the same folders as yours. `agt share cli remove` stops one.
+    A saved folder keeps sharing when its CLI's binary isn't found, so checks also see it with a smaller PATH. `agt share cli remove` stops one. `counts=False` leaves
+    the rows' item counts out (`providers.candidates`); the folders sharing are the same.
     """
 
     from_saved = explicit is None and saved is not None and bool(saved.folders)
     if from_saved:  # saved folders, even while sharing is off
         explicit = [(folder.cli, folder.path) for folder in saved.folders]
-    rows = providers.candidates(config, explicit, no_agy=no_agy)
+    rows = providers.candidates(config, explicit, no_agy=no_agy, counts=counts)
     if explicit is None:
         return rows, [row.provider for row in rows if row.suggested]
     given = {(cli, str(folder.resolve())) for cli, folder in explicit}
@@ -378,13 +379,14 @@ def _folders(config: Any, explicit: list[tuple[str, Path]] | None, no_agy: bool,
 
 def _plan(args: argparse.Namespace, current: state.State, saved: settings.Settings | None, *,
           resolve: dict[str, str] | None = None, keep_copies: bool = False, own: frozenset[str] = frozenset(),
-          parts: plugin_parts.Result | None = None) -> planner.Plan:
+          parts: plugin_parts.Result | None = None, config: Config | None = None,
+          folders: tuple[list[providers.Candidate], list[providers.Provider]] | None = None) -> planner.Plan:
     """The plan for this scope. `parts` is this run's plugin-parts pass (`_parts_run`), whose state the plan's
     plugin-parts view reads instead of the file."""
 
-    config = load_config()
+    config = config or load_config()
     explicit = _explicit_folders(args) if hasattr(args, "claude_dir") else None
-    rows, included = _folders(config, explicit, getattr(args, "no_agy", False), saved)
+    rows, included = folders or _folders(config, explicit, getattr(args, "no_agy", False), saved)
     options = _options(args, {provider.label for provider in included}, saved, resolve, keep_copies)
     plan = planner.build(config, rows, included, options, current, own=own)
     mode = getattr(args, "instructions", None) or (saved.instructions if saved is not None else "off")
@@ -398,31 +400,27 @@ def _plan(args: argparse.Namespace, current: state.State, saved: settings.Settin
         if plan.claude_import is not None and plan.claude_import.action == "release":
             plan.notices.append(f"{plan.claude_import.note}; agt no longer looks after it")
     if _mcp_on(args, saved) and not scope.current().project:
-        later = frozenset({"claude"}) if getattr(args, "trigger", "command") in MCP_LATER_TRIGGERS else frozenset()
-        plan.mcp = mcp.build(included, current, options, later=later)
+        plan.mcp = mcp.build(included, current, options)
     if _hooks_on(args, saved) and not scope.current().project:
         plan.hooks = hooks.build(included, saved.hook_approvals if saved else {})
     if _plugins_on(args, saved) and not scope.current().project:
-        # Installs clone repos and take a while: a session hook or a save leaves them to the watcher.
-        later = frozenset(plugins.NATIVE) if getattr(args, "trigger", "command") in MCP_LATER_TRIGGERS else frozenset()
-        plan.plugins = plugins.build(included, current, options, saved.plugin_approvals if saved else {}, later=later)
+        plan.plugins = plugins.build(included, current, options, saved.plugin_approvals if saved else {})
     if saved is not None and saved.plugin_parts and not scope.current().project:
         # What the last run left (this run's, when it made one); status never builds.
         plan.plugin_parts = plugin_parts.view(included, picks=saved, run_state=parts.state if parts is not None else None)
     return plan
 
 
-def _parts_run(saved: settings.Settings, included: list[providers.Provider], trigger: str = "command",
+def _parts_run(saved: settings.Settings, included: list[providers.Provider], *,
                restore: dict[str, list[str]] | None = None) -> tuple[str, plugin_parts.Result | None]:
     """This run's id, and the plugin-parts pass it makes first, holding the lock after `replay` and before `_plan`, so a
-    link that steps aside for your skill is gone when the plan links yours. A session start or a save builds no mirror:
-    it leaves that to the watcher and `agt share sync`. In a repo, or with the kind off, there's no pass. `restore`
+    link that steps aside for your skill is gone when the plan links yours. In a repo, or with the kind off, there's no pass. `restore`
     (`pick --in`): skill identity -> the Kiro labels where a link you deleted is wanted again."""
 
     run_id = apply.new_run_id()
     if not saved.plugin_parts or scope.current().project:
         return run_id, None
-    return run_id, plugin_parts.run(included, run_id, build=trigger not in MCP_LATER_TRIGGERS, picks=saved,
+    return run_id, plugin_parts.run(included, run_id, picks=saved,
                                     restore=restore)
 
 
@@ -645,20 +643,24 @@ def _repo_json(entry: dict[str, Any]) -> dict[str, Any]:
         if "result" not in entry:
             return {**data, "changes": len(plan.changes) + len(_import_lines(plan)),
                     "conflicts": [item.name for item in plan.conflicts]}
-        return {**data, **_report_json(plan, entry["result"], None, None)}
+        return {**data, **_report_json(plan, entry["result"], None, None),
+                **{k: entry[k] for k in ("to_sync", "waits", "check_complete", "last_checked_at") if k in entry}}
 
 
 def _report(plan: planner.Plan, result: apply.Result, saved_at: Path | None, as_json: bool, *,
             title: str = "agt share", notes: list[str] | None = None, repos: list[dict[str, Any]] | None = None,
             plugin_blocks: bool = False, found: triggers.Refreshed | None = None, headline: ui.Line | None = None,
             body: list[ui.Line] | None = None, rows: list[list[ui.Line]] | None = None,
-            text_notes: list[str] | None = None, hide: set[str] = frozenset(), named: int = 0, setup: bool = False) -> None:
+            text_notes: list[str] | None = None, hide: set[str] = frozenset(), named: int = 0, setup: bool = False,
+            remaining: dict | None = None) -> None:
     """A writing run's report. --json gets `notes` then the trigger lines; a person gets `text_notes` when it's given
     (what `rows` and `body` already say), the custom `headline` unless something failed, and `rows` (label, command)
     lined up with the backup folder at the end."""
 
     if as_json:
         data = _report_json(plan, result, saved_at, (notes or []) + (found.lines if found else []))
+        if remaining:
+            data.update(_combined_counts([remaining, *(repos or [])], nullable=True))
         if repos:
             data["repos"] = [_repo_json(entry) for entry in repos]
         _print(data)
@@ -840,14 +842,7 @@ def _setup_lines(plan: planner.Plan, result: apply.Result, found: triggers.Refre
     lines += [["    ", *line] for line in _item_lines(result)]
     said = []
     if found is not None:
-        starts = " at each session start in Claude Code" if found.catch_up else ""
-        if found.watcher == "runs":
-            said.append(f"agt keeps them the same from now on: every minute{', and' + starts if starts else ''}.")
-        elif found.watcher == "missing":
-            said.append(f"There's no background watcher here: {found.missing}." + (f" agt catches up{starts}." if starts else ""))
-        elif found.watcher == "off":
-            said.append("The background watcher is off (share.watcher = false)." + (f" agt catches up{starts}." if starts else ""))
-        said += found.problems
+        said = ["Run `agt share sync` to share later changes.", *found.problems]
     notes = _kept_text(plan) + planner.note_lines(plan) + (plan.mcp.notes() if plan.mcp is not None else [])
     return lines + ([""] if said or notes else []) + [["  ", *ui.inline(line)] for line in said] \
         + [["  ", ui.muted(note)] for note in notes]
@@ -860,21 +855,17 @@ def _on_its_own(found: triggers.Refreshed | None) -> list[ui.Line]:
         return []
     if not found.enabled:
         return ["", *(["  ", *ui.inline(line)] for line in _removed_lines(found.lines))]
-    said = {"runs": ["The background watcher checks every minute, and at once when an agents or skills folder changes."],
-            "missing": [f"There's no background watcher here: {found.missing}."],
-            "off": ["The background watcher is off (share.watcher = false)."]}.get(found.watcher, [])
-    saves = [label for label, also in found.catch_up.items() if also]
-    starts = [label for label, also in found.catch_up.items() if not also]
-    if saves:
-        said.append(f"In {planner._and(saves)}, agt also catches up at each session start and each save in Claude Code.")
-    if starts:
-        said.append(f"In {planner._and(starts)}, agt also catches up at each session start.")
-    return ["", ui.bold("Syncs on its own"), *(["  ", *ui.inline(line)] for line in found.problems + said)]
+    return ["", *([*ui.inline(line)] for line in found.lines)]
 
 
 def _outcome(outcome: apply.Outcome) -> dict[str, Any]:
     return {"kind": outcome.kind, "name": outcome.name, "labels": outcome.labels, "action": outcome.action,
             "path": str(outcome.path), "message": outcome.message}
+
+
+def _remember_replay(replayed: list[str]) -> None:
+    for line in replayed:
+        attention.event("replayed", "journal", line)
 
 
 def _remember(plan: planner.Plan, current: state.State, result: apply.Result, keys: set[str] | None = None) -> None:
@@ -883,8 +874,7 @@ def _remember(plan: planner.Plan, current: state.State, result: apply.Result, ke
     for outcome in result.failed:
         kind = "skipped" if outcome.message.startswith(apply.SKIPPED) else "write-failed"
         attention.event(kind, f"{outcome.kind}/{names.identity(outcome.name)}", f"{outcome.path}: {outcome.message}")
-    for line in result.replayed:
-        attention.event("replayed", "journal", line)
+    _remember_replay(result.replayed)
     attention.save(plan, current, keys)
 
 
@@ -1157,17 +1147,17 @@ def _enable_lists(args: argparse.Namespace, saved: settings.Settings, plan: plan
 
 
 def _triggers(saved: settings.Settings, included: list[providers.Provider] | None = None) -> triggers.Refreshed:
-    """Bring the watcher and the hook entries in line with the settings: what runs sharing now, and whether that changed."""
+    """Reconcile the launcher and session entries with the saved settings."""
 
     if scope.current().project:
-        return triggers.Refreshed()  # the watcher and the hook entries belong to your user folders
+        return triggers.Refreshed()  # session entries belong to your user folders
     try:
         if included is None and saved.enabled:
             included = _folders(load_config(), None, False, saved)[1]
         return triggers.refreshed(saved, included or [])
     except (OSError, triggers.TriggerError) as exc:
-        line = f"The background side couldn't be set up ({exc}); `agt doctor --fix` tries again."
-        return triggers.Refreshed([line], news=True, watcher="failed", problems=[line])
+        line = f"The session checks couldn't be set up ({exc}); `agt doctor --fix` tries again."
+        return triggers.Refreshed([line], news=True, problems=[line])
 
 
 def _refresh_triggers(saved: settings.Settings, included: list[providers.Provider] | None = None) -> list[str]:
@@ -1176,46 +1166,70 @@ def _refresh_triggers(saved: settings.Settings, included: list[providers.Provide
     return _triggers(saved, included).lines
 
 
-def _sync(args: argparse.Namespace) -> int:
-    if args.if_stale or args.quiet or args.trigger != "command":
-        from agents_router.share import watch
+def _app_sync(args: argparse.Namespace) -> bool:
+    return (getattr(args, "share_command", None) == "sync" and getattr(args, "user_only", False)
+            and args.json and os.environ.get("AGT_APP_SHARE_SYNC") == "1")
 
-        return watch.sync_command(args)
+
+def _skip_busy_sync(args: argparse.Namespace) -> bool:
+    return getattr(args, "share_command", None) == "sync" and (args.quiet or args.if_stale)
+
+
+def _sync(args: argparse.Namespace) -> int:
     saved = settings.load()
     if not saved.enabled:
-        _say_off(args)
+        if not args.quiet or args.json:
+            _say_off(args)
         return 0
     return _run_sync(args, saved, "agt share sync")
 
 
 def _sync_scope(args: argparse.Namespace, target: scope.Scope, command: str,
-                user: settings.Settings | None = None) -> dict[str, Any]:
+                user: settings.Settings | None = None, config: Config | None = None, *,
+                lock_timeout: float = 30, cache_timeout: float = pending.LOCK_TIMEOUT) -> dict[str, Any]:
     """One repo's sync (or dry run): its plan and result, or why it was left alone. `user`: your new settings, not yet saved."""
 
-    with scope.use(target):
+    def busy() -> dict[str, Any] | None:
         why = scope.busy(target.root)
-        if why:
-            return {"scope": target, "skipped": f"git is in the middle of a {why} there, so agt catches up afterwards"}
+        if why == scope.UNVERIFIED:
+            return {"scope": target, "skipped": why}
+        return {"scope": target, "skipped": f"git is in the middle of a {why} there, so run `agt share sync` after git finishes"} if why else None
+
+    config = config or load_config()
+    with scope.use(target):
+        skipped = busy()
+        if skipped:
+            return skipped
         saved = settings.load(user=user)
         if getattr(args, "dry_run", False):
-            return {"scope": target, "plan": _plan(args, state.load(), saved)}
-        included = _folders(load_config(), None, False, saved)[1]
-        with apply.lock([provider.folder for provider in included]):
+            return {"scope": target, "plan": _plan(args, state.load(), saved, config=config)}
+        included = _folders(config, None, False, saved, counts=False)[1]
+        with apply.lock([provider.folder for provider in included], timeout=lock_timeout):
             current = state.load()
+            if skipped := busy():
+                return skipped
             replayed = apply.replay(current)
-            plan = _plan(args, current, saved)
-            if any(item.decision.reason == "saved less than 3 s ago" for item in plan.waiting):
+            plan = _plan(args, current, saved, config=config)
+            if plan.fresh_edits:
                 time.sleep(planner.FRESH_SECONDS)
-                plan = _plan(args, current, saved)
-            result = apply.apply(plan, current, command=command, trigger=getattr(args, "trigger", "command"))
+                skipped = busy()  # a merge can begin during the wait
+                if skipped:
+                    _remember_replay(replayed)
+                    return skipped
+                plan = _plan(args, current, saved, config=config)
+            if skipped := busy():
+                _remember_replay(replayed)
+                return skipped
+            result = apply.apply(plan, current, command=command)
             result.replayed = replayed
             _after_renames(args, saved, current, result)
             _remember(plan, current, result)
-        return {"scope": target, "plan": plan, "result": result}
+            counts = _record_synced(saved, config, cache_timeout) if command == "agt share sync" else {}
+        return {"scope": target, "plan": plan, "result": result, **counts}
 
 
-def _repo_scopes(saved: settings.Settings) -> list[scope.Scope]:
-    return scope.scopes(worktrees_join=saved.worktrees == "auto") if saved.enabled else []
+def _repo_scopes(saved: settings.Settings, *, prune: bool = False, families: dict | None = None) -> list[scope.Scope]:
+    return scope.scopes(worktrees_join=saved.worktrees == "auto", prune=prune, families=families) if saved.enabled else []
 
 
 def _run_sync(args: argparse.Namespace, saved: settings.Settings, command: str, *,
@@ -1228,36 +1242,76 @@ def _run_sync(args: argparse.Namespace, saved: settings.Settings, command: str, 
     dry run's own lines.
     """
 
-    def repo_runs(dry_run: bool) -> list[dict[str, Any]]:
-        if scope.current().project:
+    if not getattr(args, "dry_run", False) and apply.in_worker():
+        print(IN_WORKER)
+        return 2
+    config = load_config()
+    skip_busy = _skip_busy_sync(args)
+    lock_timeout = 0 if skip_busy or _app_sync(args) else 30
+    cache_timeout = 0 if skip_busy else pending.LOCK_TIMEOUT
+
+    def repo_targets(prune: bool) -> list[scope.Scope]:
+        if scope.current().project or getattr(args, "user_only", False):
             return []
         # `cli add` and `kinds add` reach the repos at once, with the settings they save.
-        return [_sync_scope(argparse.Namespace(json=args.json, dry_run=dry_run), target, command, saved if save else None)
-                for target in _repo_scopes(saved)]
+        started = time.time_ns()
+        families = {}
+        targets = _repo_scopes(saved, prune=prune, families=families if prune else None)
+        if families:
+            pending.record(started, {}, families=families, timeout=cache_timeout)
+        return targets
+
+    # A freeze answer needs the same checkout list for routing and syncing.
+    targets = None
+    answer_scope = None
+    answer_args = args
+    if getattr(args, "allow_deletes", []) or getattr(args, "refill", []):
+        targets = repo_targets(prune=not args.dry_run)
+        answer_scope = scope.scope_of(Path.cwd(), targets)
+        if answer_scope:
+            args = argparse.Namespace(**{**vars(args), "allow_deletes": [], "refill": []})
+
+    def repo_runs(dry_run: bool, *, prune: bool = False) -> list[dict[str, Any]]:
+        repos = []
+        repo_args = argparse.Namespace(json=args.json, dry_run=dry_run)
+        run_targets = repo_targets(prune) if targets is None else targets
+        for target in run_targets:
+            try:
+                scoped_args = answer_args if target == answer_scope else repo_args
+                repos.append(_sync_scope(scoped_args, target, command, saved, config, lock_timeout=lock_timeout,
+                                         cache_timeout=cache_timeout))
+            except apply.Busy:
+                if not skip_busy:
+                    raise
+        return repos
 
     if getattr(args, "dry_run", False):
         repos = repo_runs(True)
-        plan = _plan(args, state.load(), saved)
+        plan = _plan(args, state.load(), saved, config=config)
         if args.json:
             _print({**planner.proposal(plan, command, saves=False), "repos": [_repo_json(entry) for entry in repos]})
-        else:
+        elif not getattr(args, "quiet", False):
             ui.out(*(preview(plan) if preview else
                      planner.render(plan, command, header=[ui.bold(command), "  ", ui.muted("dry run, nothing written")],
                                     saves=False)),
                    *(line for entry in repos for line in ["", *_repo_lines(entry, command)]))
         return 0
-    if apply.in_worker():
-        print(IN_WORKER)
-        return 2
-    included = _folders(load_config(), None, False, saved)[1]
-    with apply.lock([provider.folder for provider in included]):
+    included = _folders(config, None, False, saved, counts=False)[1]
+    with contextlib.ExitStack() as locks:
+        try:
+            locks.enter_context(apply.lock([provider.folder for provider in included], timeout=lock_timeout))
+        except apply.Busy:
+            if not skip_busy:
+                raise
+            repos = repo_runs(False)
+            return int(any(entry.get("result") and entry["result"].failed for entry in repos))
         current = state.load()
         replayed = apply.replay(current)
         run_id, parts = _parts_run(saved, included)
-        plan = _plan(args, current, saved, parts=parts)
-        if any(item.decision.reason == "saved less than 3 s ago" for item in plan.waiting):
+        plan = _plan(args, current, saved, parts=parts, config=config)
+        if plan.fresh_edits:
             time.sleep(planner.FRESH_SECONDS)  # wait the edit out instead of skipping it
-            plan = _plan(args, current, saved, parts=parts)
+            plan = _plan(args, current, saved, parts=parts, config=config)
         saved_at = settings.save(saved) if save else None  # saved only now, holding the lock
         result = apply.apply(plan, current, run=run_id, prior=_part_outcomes(parts))
         if _part_notes(parts):
@@ -1265,13 +1319,17 @@ def _run_sync(args: argparse.Namespace, saved: settings.Settings, command: str, 
         result.replayed = replayed
         saved_at = _after_renames(args, saved, current, result) or saved_at
         _remember(plan, current, result)
+        remaining = _record_synced(saved, config, cache_timeout) if command == "agt share sync" else {}
     if plan.plugin_parts is not None:  # what the plugins' mirrors leave out, from the state file this run wrote
         plan.notices += plan.plugin_parts.left_out(named=args.json or _verbose)
-    repos = repo_runs(False)  # after your folders, so no repo gets ahead of the settings saved above
-    _report(plan, result, saved_at, args.json, title=command, notes=notes, repos=repos,
+    repos = repo_runs(False, prune=True)  # after your folders, so no repo gets ahead of the settings saved above
+    failed = bool(result.failed or any(entry.get("result") and entry["result"].failed for entry in repos))
+    if getattr(args, "quiet", False) and not args.json and not failed:
+        return 0
+    _report(plan, result, saved_at, args.json, title=command, notes=notes, repos=repos, remaining=remaining,
             plugin_blocks=command == "agt share kinds add plugins", found=_triggers(saved, plan.included) if save else None,
             **(shown(plan, result) if shown else {}))
-    return 1 if result.failed or any(entry.get("result") and entry["result"].failed for entry in repos) else 0
+    return int(failed)
 
 
 def _core_text(copy: planner.Physical, kind: str) -> list[str]:
@@ -1320,41 +1378,91 @@ def _home(args: argparse.Namespace) -> int:
     return 0
 
 
+def _checked_plan(args: argparse.Namespace, saved: settings.Settings, config: Config, *, locked: bool = False):
+    """Read the same scoped plan for status, session checks and the post-sync count."""
+
+
+    folders = _folders(config, None, False, saved, counts=False)
+    guard = contextlib.nullcontext() if locked else apply.lock([p.folder for p in folders[1]], timeout=0)
+    with guard:
+        current = state.load()
+        plan = _plan(args, current, saved, config=config, folders=folders)
+        return plan, attention.summary(plan, current)
+
+
+def _record_synced(saved: settings.Settings, config: Config, cache_timeout: float) -> dict:
+    started = time.time_ns()
+    _, summary = _checked_plan(argparse.Namespace(), saved, config, locked=True)
+    pending.record(started, {scope.current(): summary.cached()}, timeout=cache_timeout)
+    counts = _status_counts(summary, scope.current())
+    counts.pop("grouped_attention")
+    if not counts["check_complete"] and counts["last_checked_at"] is None:
+        counts.update(to_sync=None, waits=None)
+    return counts
+
+
+def _status_counts(summary: attention.Summary | None, target: scope.Scope) -> dict:
+    if summary is not None and summary.complete:
+        return {**summary.counts(), "check_complete": True, "grouped_attention": summary.waits}
+    previous = pending.load().get("scopes", {}).get(pending.key(target), {})
+    missing = 0 if summary is not None else None
+    return {"to_sync": previous.get("to_sync", missing), "waits": previous.get("waits", missing),
+            "check_complete": False, "last_checked_at": previous.get("checked_at"), "grouped_attention": previous.get("attention", [])}
+
+
+def _combined_counts(scopes, *, nullable=False):
+    counts = {k: sum(row.get(k) or 0 for row in scopes) for k in ("to_sync", "waits")}
+    incomplete = [row for row in scopes if row.get("check_complete") is False or row.get("skipped")]
+    counts["check_complete"] = not incomplete
+    if incomplete:
+        times = [row.get("last_checked_at") for row in incomplete]
+        counts["last_checked_at"] = min(times) if all(t is not None for t in times) else None
+        if nullable and counts["last_checked_at"] is None:
+            counts.update(to_sync=None, waits=None)
+    return counts
+
+
 def _status(args: argparse.Namespace) -> int:
+    started = time.time_ns()
     saved = settings.load()
     if not saved.enabled:
+        if getattr(args, "record_check", False) and not apply.in_worker():
+            with settings_write.locked():
+                if not settings.load().enabled:
+                    pending.invalidate()
         _say_off(args)
         return 0
-    current = state.load()
-    plan = _plan(args, current, saved)
-    pending = [item for item in plan.items if item.decision and item.decision.action == engine.PENDING_DELETE]
+    config = load_config()
+    plan, summary = _checked_plan(args, saved, config)
+    deletes = [item for item in plan.items if item.decision and item.decision.action == engine.PENDING_DELETE]
     in_sync = [item for item in plan.items if item.decision and item.decision.action == engine.NOTHING and item.decision.version]
     waiting = [item for item in plan.waiting if item.decision.reason == "saved less than 3 s ago"]
-    needs = attention.entries(plan, current)
-    from agents_router.share import watch
-
-    health = watch.health()
-    if saved.watcher and health["stopped"]:
-        needs.append({"id": "watcher", "kind": "watcher", "item": attention.FOLDER, "who": "agent",
-                      "message": "the background watcher stopped", "fix": ["agt doctor --fix"]})
+    needs = summary.entries
     shared = plan.instructions
     servers, shared_hooks, shared_plugins = plan.mcp, plan.hooks, plan.plugins
-    code = 1 if plan.conflicts or pending or plan.frozen or (shared is not None and shared.conflict) \
+    code = 1 if plan.conflicts or deletes or plan.frozen or (shared is not None and shared.conflict) \
         or (servers is not None and (servers.conflicts or servers.pending)) \
         or (shared_plugins is not None and (shared_plugins.pending or shared_plugins.waiting)) \
         or (plan.plugin_parts is not None and bool(plugin_parts.attention(plan.plugin_parts))) else 0
     if plan.plugin_parts is not None:
         # Your skill coming first, and what the mirrors leave out: notes, so they don't make status exit 1.
-        plan.notices += plan.plugin_parts.notes() + plan.plugin_parts.left_out(named=args.json or _verbose)
-    repos = [] if args.user_only or scope.current().project else [_repo_status(target) for target in _repo_scopes(saved)]
+        plan.notices += ["Plugin mirror contents are unchecked until sync."] + plan.plugin_parts.notes() + plan.plugin_parts.left_out(named=args.json or _verbose)
+    records = {scope.current(): summary.cached()}
+    families = {}
+    repos = [] if args.user_only or scope.current().project else [
+        _repo_status(target, saved, config, records) for target in scope.scopes(worktrees_join=saved.worktrees == "auto", families=families)]
+    if getattr(args, "record_check", False) and not apply.in_worker():
+        pending.record(started, records, families=families)
+    user_counts = _status_counts(summary, scope.current())
+    counts = _combined_counts([user_counts, *repos])
     if any(entry.get("conflicts") or entry.get("pending") for entry in repos):
         code = 1
     if args.json:
         _print({"enabled": True, "folders": [{"label": p.label, "cli": p.cli, "path": str(p.folder)} for p in plan.included],
                 "in_sync": len(in_sync), "to_write": len(plan.changes), "conflicts": [i.name for i in plan.conflicts],
-                "waiting": [i.name for i in plan.waiting], "pending_delete": [i.name for i in pending],
-                "frozen": plan.frozen, "not_shared": len(plan.excluded), "notes": plan.notices, "attention": needs,
-                "watcher": health, "instructions": shared.summary() if shared is not None else None,
+                "waiting": [i.name for i in plan.waiting], "pending_delete": [i.name for i in deletes],
+                "frozen": plan.frozen, "not_shared": len(plan.excluded), "notes": plan.notices, "attention": needs, "grouped_attention": user_counts["grouped_attention"],
+                **counts, "instructions": shared.summary() if shared is not None else None,
                 "mcp": servers.summary() if servers is not None else None,
                 "hooks": shared_hooks.summary() if shared_hooks is not None else None,
                 "plugins": shared_plugins.summary() if shared_plugins is not None else None,
@@ -1368,32 +1476,45 @@ def _status(args: argparse.Namespace) -> int:
         item = by_key.get(entry["item"]) if entry["kind"] == "conflict" else None
         return _diff(item, planner.newest(item)) if item is not None else []  # toward the newest, as the version question
 
-    ui.out(*status_view.lines(plan, saved, in_sync=len(in_sync), needs=needs, health=health, fresh=waiting, repos=repos,
-                              diff=diff if args.diff else None))
+    ui.out(*status_view.lines(plan, in_sync=len(in_sync), summary=summary, counts=counts, grouped=user_counts["grouped_attention"], fresh=waiting, repos=repos,
+                              verbose=_verbose, diff=diff if args.diff else None))
     return code
 
 
 # Item commands -----------------------------------------------------------------------
 
 
-def _repo_status(target: scope.Scope) -> dict[str, Any]:
+def _repo_status(target: scope.Scope, user: settings.Settings, config: Config, records: dict) -> dict[str, Any]:
     """One listed repo for `status`: a line, the counts, and what waits there."""
 
     name = target.name + (f" (a worktree of {short(target.main)})" if target.main else "")
     data: dict[str, Any] = {"scope": target, "root": str(target.root), "worktree_of": str(target.main) if target.main else None}
+
+    def skipped(reason: str, detail: str) -> dict:
+        return {**data, **_status_counts(None, target), "busy": reason, "skipped": detail, "line": f"Repo {name}: {detail}."}
+
     why = scope.busy(target.root)
+    if why == scope.UNVERIFIED:
+        return skipped(why, why)
     if why:
-        return {**data, "line": f"Repo {name}: left alone while git is in the middle of a {why}.", "busy": why}
+        return skipped(why, f"left alone while git is in the middle of a {why}")
     with scope.use(target):
-        current = state.load()
-        plan = _plan(argparse.Namespace(json=False), current, settings.load())
+        try:
+            plan, summary = _checked_plan(argparse.Namespace(json=False), settings.load(user=user), config)
+        except apply.Busy:
+            return skipped("sync", "another run has the folders")
+        records[target] = summary.cached()
         in_sync = [item for item in plan.items if item.decision and item.decision.action == engine.NOTHING and item.decision.version]
         pending = [item.name for item in plan.items if item.decision and item.decision.action == engine.PENDING_DELETE]
-        needs = attention.entries(plan, current)
-    return {**data, "in_sync": len(in_sync), "to_write": len(plan.changes), "conflicts": [i.name for i in plan.conflicts],
+        needs = summary.entries
+    counts = _status_counts(summary, target)
+    if summary.complete:
+        changes = f"{counts['to_sync']} changes to sync"
+    else:
+        changes = f"check incomplete after a recent edit ({status_view.last_completed_check(counts)})"
+    return {**data, **counts, "in_sync": len(in_sync), "to_write": len(plan.changes), "conflicts": [i.name for i in plan.conflicts],
             "pending": pending, "attention": needs,
-            "line": f"Repo {name}: {len(in_sync)} items in sync, {len(plan.changes)} changes for the next sync, "
-                    f"{len(plan.conflicts)} conflicts."}
+            "line": f"Repo {name}: {len(in_sync)} items in sync, {changes}, {len(plan.conflicts)} conflicts."}
 
 
 def _interactive() -> bool:
@@ -1422,7 +1543,7 @@ def _locked_plan(args: argparse.Namespace, saved: settings.Settings, current: st
     """The plan for these items, after waiting out an edit saved less than 3 s ago (like `sync`)."""
 
     plan = _plan(args, current, saved, **kwargs).restricted(keys)
-    if any(item.decision.reason == "saved less than 3 s ago" for item in plan.waiting):
+    if plan.fresh_edits:
         time.sleep(planner.FRESH_SECONDS)
         plan = _plan(args, current, saved, **kwargs).restricted(keys)
     _no_rename_pending(plan)
@@ -2262,8 +2383,8 @@ def _adopt(args: argparse.Namespace) -> int:
         order = [provider.label for provider in included]
         rows = [[[ui.muted("·") if had else ui.warn("~"), " ", label], ui.muted(short(path)), ui.muted("already has it") if had else ""]
                 for label, path, had in sorted(done, key=lambda entry: order.index(entry[0]))]
-        said = ("Each one now holds your shared instructions; an edit to the section in any one file reaches the others."
-                if text else "The sections are empty: write your shared instructions in any one of them, and the others get them.")
+        said = ("Each one now holds your shared instructions. After editing a section, run `agt share sync` to update the others."
+                if text else "Write your shared instructions in one section, then run `agt share sync` to update the others.")
         return {"headline": [ui.ok(f"✓ added a shared section to {added} instruction file{'s' if added != 1 else ''}")
                              if added else "every file already has the shared section"],
                 "body": [*ui.columns(rows, gap=3), "", f"  {said}", *(["  Instructions share now."] if turned_on else [])],
@@ -2628,10 +2749,8 @@ def _turn_off(args: argparse.Namespace, saved: settings.Settings, kinds: set[str
         else:
             ui.out([ui.bold(title), "  ", ui.muted("dry run, nothing changed")], "", *_left_lines(parts, user, heading, by_kind))
         return 0
-    busy = [(part, why) for part in parts if part is not user and part.left and (why := scope.busy(part.target.root))]
-    if busy:
-        raise ValueError(f"git is in the middle of a {busy[0][1]} in {busy[0][0].target.name}; finish it there, "
-                         "then run this again")
+    for part in parts:
+        _check_turn_off_checkout(part.target)
     if choice is None:
         if _interactive():
             ui.out(*_left_lines(parts, user, heading, by_kind), "")
@@ -2695,6 +2814,16 @@ def _turn_off(args: argparse.Namespace, saved: settings.Settings, kinds: set[str
     return 1 if result.failed else 0
 
 
+def _check_turn_off_checkout(target: scope.Scope) -> None:
+    if target.root is None:
+        return
+    why = scope.busy(target.root)
+    if why == scope.UNVERIFIED:
+        raise ValueError(f"{target.name}: {why}")
+    if why:
+        raise ValueError(f"git is in the middle of a {why} in {target.name}; finish it there, then run this again")
+
+
 def _turn_off_writes(args: argparse.Namespace, part: _Part, op: str, what: str, command: str,
                      choice: str) -> tuple[planner.Plan, apply.Result, Path | None]:
     """One part's writes under its own lock: agt's copies removed or kept, then its settings and state change."""
@@ -2704,6 +2833,7 @@ def _turn_off_writes(args: argparse.Namespace, part: _Part, op: str, what: str, 
         included = _folders(load_config(), None, False, saved)[1]
         with apply.lock([provider.folder for provider in included]):
             current = state.load()
+            _check_turn_off_checkout(part.target)
             replayed = apply.replay(current)
             plan = _plan(args, current, saved)
             _no_rename_pending(plan)
@@ -2720,6 +2850,7 @@ def _turn_off_writes(args: argparse.Namespace, part: _Part, op: str, what: str, 
                                                                   for entry in plan.plugins.entries})
             copies = [{"item": entry.item.key, "labels": entry.labels, "path": str(entry.path), "status": entry.status}
                       for entry in part.left]
+            _check_turn_off_checkout(part.target)
             result = apply.apply(off, current, op=op, command=command,
                                  log={"turned_off": what, "answer": choice, "copies": copies})
             result.replayed = replayed
@@ -3007,8 +3138,7 @@ def _item_scope(args: argparse.Namespace) -> scope.Scope:
     """Where an item command acts: `--repo`, else the listed repo you're in when the item is there, else your user folders."""
 
     if getattr(args, "repo", None):
-        real = os.path.realpath(Path(args.repo).expanduser())
-        found = next((entry for entry in scope.scopes() if os.path.realpath(entry.root) == real), None)
+        found = scope.scope_of(Path(args.repo).expanduser(), root_only=True)
         if found is None:
             raise ValueError(f"--repo: {args.repo} isn't a listed repo; `agt share repo list` shows them")
         return found
@@ -3059,6 +3189,28 @@ def _kinds_command(args: argparse.Namespace) -> int:
             return {"headline": [ui.ok("✓ hooks are on" if kind == hooks.KIND else f"✓ {word} share now")], "body": said,
                     "text_notes": [] if sentence or body else None}
         return shown
+
+    if args.kinds_command == "remove" and args.dry_run and kind in (hooks.KIND, mcp.KIND, "instructions"):
+        notes = {hooks.KIND: "agt would remove its installed hook copies and keep your approvals.",
+                 mcp.KIND: "Every CLI would keep its MCP servers.",
+                 "instructions": "Each file would keep its text. agt would remove its repo instruction imports."}
+        copies = []
+        if kind == hooks.KIND:
+            included = _folders(load_config(), None, False, saved, counts=False)[1]
+            empty = hooks.Plan(by_label={p.label: p for p in included})
+            copies = [f"{name} in {label}" for name, label in sorted(hooks.changes(empty))]
+        if kind == "instructions":
+            for target in _repo_scopes(saved):
+                with scope.use(target):
+                    imported = instructions.claude_import(target.root, False, state.load())
+                    if imported and imported.action == "remove":
+                        copies.append(str(imported.path))
+        if args.json:
+            _print({"dry_run": True, "turn_off": kind, "copies": copies, "note": notes[kind]})
+        else:
+            ui.out([ui.bold(title), "  ", ui.muted("dry run, nothing changed")], "", notes[kind],
+                   *(f"  {copy}" for copy in copies))
+        return 0
 
     if kind == hooks.KIND:
         if args.kinds_command == "add":
@@ -3184,7 +3336,7 @@ def _kinds_command(args: argparse.Namespace) -> int:
 
 
 PARTS_ON = ("The skills and commands of your Claude Code plugins go to Kiro as skills, linked from agt's copy of each "
-            "plugin and kept current as the plugins update. Claude Code and Codex load them from the plugins themselves.")
+            "plugin. After a plugin update, run `agt share sync` to refresh the copy. Claude Code and Codex load them from the plugins themselves.")
 
 
 def _kinds_plugin_parts(args: argparse.Namespace, saved: settings.Settings, already: Callable[..., int],
@@ -3558,13 +3710,13 @@ def _version_at(kind: str, included: list[providers.Provider], label: str, path:
 
 
 def _background(args: argparse.Namespace) -> int:
-    """`watch`, `session`, `saved` and `badge`: what runs sharing without you. They never fail what started them."""
+    """Session checks, the cached badge and the no-op commands older launchers still call."""
 
     from agents_router.share import watch
 
     action = args.share_command
-    if action == "watch":
-        return watch.run_once()
+    if action in ("watch", "saved") or (action == "session" and apply.in_worker()):
+        return 0
     if action == "badge":
         text = watch.badge()
         if text:
@@ -3579,8 +3731,6 @@ def _background(args: argparse.Namespace) -> int:
             line = watch.session(args.label, stdin, args.event)
             if line:
                 print(line)
-        else:
-            watch.saved_hook(stdin)
     except Exception as exc:  # a hook entry never fails the session that runs it
         print(f"agt share {action}: {type(exc).__name__}: {exc}", file=sys.stderr)
     return 0
@@ -3590,6 +3740,8 @@ def command(args: argparse.Namespace) -> int:
     action = args.share_command
     if action in ("watch", "session", "saved", "badge"):
         return _background(args)
+    if action == "sync" and args.trigger in ("session", "save", "watcher", "mcp-start"):
+        return 0
     if action == "hook-run":
         from agents_router.share import hook_run
 
@@ -3597,17 +3749,34 @@ def command(args: argparse.Namespace) -> int:
     global _verbose
     _verbose = bool(getattr(args, "verbose", False))
     try:
-        readonly = apply.in_worker() or action in (None, "status", "settings", "scan", "list") or getattr(args, "dry_run", False) \
-            or (action == "enable" and not args.yes) \
-            or (action == "cli" and args.cli_command == "list") \
-            or (action == "repo" and args.repo_command == "list") \
-            or (action == "plugins" and not args.plugins_command and getattr(args, "json", False))
-        background = action == "sync" and (args.if_stale or args.quiet or args.trigger != "command")
-        if readonly or background:  # background_sync owns its nonblocking settings lock
+        interactive = _interactive() if action in ("enable", "plugins", "pick", "resolve") else False
+        readonly = (action in (None, "status", "settings", "scan", "list") or getattr(args, "dry_run", False)
+                    or (action == "cli" and args.cli_command == "list")
+                    or (action == "repo" and args.repo_command == "list")
+                    or (action == "plugins" and not args.plugins_command and (args.json or not interactive))
+                    or (action == "enable" and not args.yes and not interactive)
+                    or (action == "pick" and not (args.in_labels or args.not_in or args.only_in) and not interactive)
+                    or (action == "resolve" and not args.prefer and not interactive))
+        if readonly:
             return _command(args, action)
+        if apply.in_worker():
+            print(IN_WORKER)
+            return 2
+        if action == "enable" and not args.yes:
+            return _command(args, action)  # the screen takes the settings lock after the user chooses
         # Lock order: settings.lock -> apply.lock. Read, modify, backup and log
         # all share settings inside this block, never from an earlier snapshot.
-        with settings_write.locked():
+        with contextlib.ExitStack() as locks:
+            if _skip_busy_sync(args) or _app_sync(args):
+                try:
+                    locks.enter_context(settings_write.locked(timeout=0))
+                except TimeoutError:
+                    if _skip_busy_sync(args):
+                        return 0
+                    print("Another agt command is using the sharing settings. Try again when it finishes.", file=sys.stderr)
+                    return 1
+            else:
+                locks.enter_context(settings_write.locked())
             return _command(args, action)
     except TimeoutError as exc:
         print(f"agt share: {exc}", file=sys.stderr)

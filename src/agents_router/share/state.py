@@ -66,6 +66,11 @@ def save(current: State, location: Path | None = None, *, rotate: bool = False) 
         fsutil.write_private(location.with_name(location.name + ".prev"), location.read_bytes())
     current.first_run = False
     fsutil.write_json(location, {"schema": SCHEMA, "norm_version": current.norm_version, "items": current.items})
+    if location == path():
+        from agents_router.share import pending, scope
+
+        pending.invalidate(scope.current())
+
 
 
 def load(location: Path | None = None) -> State:

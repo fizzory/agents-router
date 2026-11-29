@@ -18,6 +18,7 @@ pub mod roundtrip;
 #[cfg(feature = "ci-selftest")]
 mod selftest;
 pub mod settings;
+mod share_sync;
 pub mod terminal;
 pub mod update;
 mod update_app;

@@ -263,6 +263,21 @@ pub fn current_link(support: &Path) -> Result<(), String> {
     }
 }
 
+/// Check each sharing cache path Python accesses, including every parent below the launch-resolved home.
+pub fn check_share_cache(agt_home: &Path) -> Result<(), String> {
+    if physical(agt_home)? != agt_home {
+        return Err("The test build's agt home moved after launch.".into());
+    }
+    for file in [
+        "cache/share/pending.json",
+        "cache/share/pending.lock",
+        "state/share/cache-invalidated",
+    ] {
+        inside(agt_home, Path::new(file))?;
+    }
+    Ok(())
+}
+
 /// Every folder and file a test build derives from its four folders.
 pub fn check_derived(support: &Path, agt_home: &Path, config: &Path) -> Result<(), String> {
     for (root, names) in [
@@ -274,6 +289,7 @@ pub fn check_derived(support: &Path, agt_home: &Path, config: &Path) -> Result<(
             inside(root, Path::new(name))?;
         }
     }
+    check_share_cache(agt_home)?;
     current_link(support)?;
     // A runtime folder reached through a link would run code from elsewhere.
     if let Ok(entries) = fs::read_dir(support.join("runtimes")) {
@@ -1246,6 +1262,61 @@ mod tests {
         let seen = PathBuf::from(OsStr::from_bytes(&fs::read(&probe).unwrap()));
         assert_eq!(seen, ours);
         assert_ne!(seen, fake);
+    }
+
+    #[tokio::test]
+    async fn shared_cache_rechecks_directories_files_and_lock_after_launch() {
+        use crate::client::{AgtClient, ClientError, ReadReply, Request};
+        use crate::models::CommandKind;
+        for relative in [
+            "cache",
+            "cache/share",
+            "cache/share/pending.json",
+            "cache/share/pending.lock",
+            "state/share/cache-invalidated",
+        ] {
+            let w = World::new("paths-share-cache");
+            let p = w.test(&[]).unwrap();
+            let linked = p.agt_home.path.join(relative);
+            fs::create_dir_all(linked.parent().unwrap()).unwrap();
+            let other = w.base().join("outside");
+            let fixture = b"{\"user\":{\"started\":0,\"to_sync\":1,\"waits\":0},\n\"scopes\":{}}";
+            fs::create_dir_all(other.join("cache/share")).unwrap();
+            fs::write(other.join("cache/share/pending.json"), fixture).unwrap();
+            fs::write(other.join("cache/share/pending.lock"), "").unwrap();
+            fs::create_dir_all(other.join("state/share")).unwrap();
+            fs::write(other.join("state/share/cache-invalidated"), "").unwrap();
+            if relative != "cache"
+                && relative != "cache/share"
+                && relative != "cache/share/pending.json"
+            {
+                fs::create_dir_all(p.agt_home.path.join("cache/share")).unwrap();
+                fs::write(p.agt_home.path.join("cache/share/pending.json"), fixture).unwrap();
+            }
+            std::os::unix::fs::symlink(other.join(relative), &linked).unwrap();
+            let check = check_derived(&p.support.path, &p.agt_home.path, &p.config.path);
+            assert!(check.is_err(), "accepted {relative} after launch");
+            assert!(w.test(&[]).is_err(), "accepted {relative} at launch");
+            assert_eq!(
+                crate::share_sync::read_pending(&p),
+                None,
+                "read through {relative}"
+            );
+            let client = AgtClient::for_app(w.base().join("missing-launcher"), &p).unwrap();
+            let mut request = Request::new(CommandKind::ShareStatus, None);
+            request.arguments.push("--record-check".into());
+            let reply = client.read(request).await.unwrap().await.unwrap();
+            assert!(
+                matches!(
+                    reply,
+                    ReadReply::Fresh {
+                        result: Err(ClientError::InvalidRequest(_)),
+                        ..
+                    }
+                ),
+                "attempted a recording child with {relative}"
+            );
+        }
     }
 
     #[test]

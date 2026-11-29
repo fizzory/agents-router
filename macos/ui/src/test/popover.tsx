@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 import nothing from '../../../../tests/fixtures/app/usage-nothing.json';
 import popover from '../../../../tests/fixtures/app/usage-popover.json';
 import states from '../../../../tests/fixtures/popover/states.json';
+import type { ShareCounts, ShareSyncStatus } from '../shared/shareSync';
 import type { Envelope, PopoverApi } from '../popover/api';
 import { PopoverApp } from '../popover/PopoverApp';
 import type { AccountCheck, LoginResult, UpdateStatus } from '../shared';
@@ -29,6 +30,7 @@ export function updateStatus(version: string | null, more: Partial<UpdateStatus>
 export function fakeApi(first: Envelope, firstUpdate: UpdateStatus = updateStatus(first.update_version)) {
   const usageHandlers: ((value: Envelope) => void)[] = [];
   const updateHandlers: ((value: UpdateStatus) => void)[] = [];
+  const syncHandlers: ((value: ShareSyncStatus) => void)[] = [];
   const statusHandlers: ((value: Envelope) => void)[] = [];
   const checkHandlers: ((value: AccountCheck[]) => void)[] = [];
   const unlistened: string[] = [];
@@ -46,6 +48,13 @@ export function fakeApi(first: Envelope, firstUpdate: UpdateStatus = updateStatu
     loginAccount: vi.fn((_runtime: string, _account: string): Promise<LoginResult> => Promise.resolve({ status: 'opened', copy_command: 'fake login command' })),
     getLoginCommand: vi.fn((_runtime: string, _account: string) => Promise.resolve('fake login command')),
     copyText: vi.fn((_text: string) => done()), checkAccount: vi.fn(done), quitApp: vi.fn(done),
+    shareSync: vi.fn(async () => ({ phase: 'idle' as const, run_id: 0 })),
+    getSharePending: vi.fn(() => Promise.resolve(null as ShareCounts | null)),
+    getShareSyncStatus: vi.fn(() => Promise.resolve<ShareSyncStatus>({ phase: 'idle', run_id: 0 })),
+    onShareSyncStatus: vi.fn((handler: (value: ShareSyncStatus) => void) => {
+      syncHandlers.push(handler);
+      return Promise.resolve(() => { unlistened.push('share-sync-status'); syncHandlers.splice(syncHandlers.indexOf(handler), 1); });
+    }),
     getUpdateStatus: vi.fn(() => Promise.resolve(structuredClone(firstUpdate))),
     onUpdateStatus: vi.fn((handler: (value: UpdateStatus) => void) => {
       updateHandlers.push(handler);
@@ -63,6 +72,7 @@ export function fakeApi(first: Envelope, firstUpdate: UpdateStatus = updateStatu
   } satisfies PopoverApi;
   return {
     api, unlistened,
+    sync: (value: ShareSyncStatus) => act(() => { syncHandlers.forEach((handler) => handler(value)); }),
     checks: (value: AccountCheck[]) => act(() => { checkHandlers.forEach((handler) => handler(value)); }),
     fresh: (value: Envelope) => act(() => { usageHandlers.forEach((handler) => handler(value)); }),
     status: (value: Envelope) => act(() => { statusHandlers.forEach((handler) => handler(value)); }),

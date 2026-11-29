@@ -324,9 +324,6 @@ class MirrorTests(PartsBase):
         record = first.record
         for step in (start, change, another, end):
             step()
-            session_pass = self.build(record, build=False)  # a session start's own pass
-            self.assertIsNone(session_pass.failed, step.__name__)
-            self.assertFalse(session_pass.deferred, step.__name__)
             with patch.object(plugin_parts, "_digest", wraps=plugin_parts._digest) as digest, \
                     patch.object(plugin_parts, "_copy_file", wraps=plugin_parts._copy_file) as copy, \
                     patch.object(plugin_parts, "_write_new", wraps=plugin_parts._write_new) as write:
@@ -743,6 +740,17 @@ class LinkTests(PartsBase):
         self.assertEqual(state_file.stat().st_mtime_ns, written)
         self.assertEqual(self.caches(), before)
 
+    def test_check_counts_displaced_link(self):
+        self.run_parts()
+        def forecast():
+            shown = plugin_parts.view(self.included)
+            return plugin_parts.changes(shown, self.included)
+        self.assertEqual(forecast(), [])
+        self.skill(self.claude, "fmt", body="My own steps.")
+        self.assertEqual(forecast(), [("fmt", "kiro")])
+        self.run_parts()
+        self.assertEqual(forecast(), [])
+
     def test_a_user_skill_that_appears_later_makes_the_link_step_aside(self):
         self.run_parts()
         mine = self.skill(self.claude, "fmt", body="My own steps.")
@@ -931,6 +939,31 @@ class LinkTests(PartsBase):
         self.assertFalse(self.mirror.exists())
         self.assertEqual(self.saved()["plugins"], {})
 
+    def test_check_counts_returning_folder_links_and_current_alias_repair(self):
+        self.run_parts()
+        folder = self.kiro / "skills"
+        shutil.rmtree(folder)
+        self.run_parts()
+        folder.mkdir()
+        shown = plugin_parts.view(self.included)
+        changes = plugin_parts.changes(shown, self.included)
+        self.assertCountEqual(changes, [("fmt", "kiro"), ("tidy", "kiro")])
+        self.run_parts()
+        self.assertEqual(plugin_parts.changes(plugin_parts.view(self.included), self.included), [])
+
+    def test_check_detects_alias_before_sync_and_clears_repair_after_fix(self):
+        self.run_parts()
+        folder = self.kiro / "skills"
+        shutil.rmtree(folder)
+        (self.claude / "skills").mkdir()
+        folder.symlink_to(self.claude / "skills", target_is_directory=True)
+        shown = plugin_parts.view(self.included)
+        self.assertEqual([e["id"] for e in plugin_parts.attention(shown)], ["part-failed:plugin-parts:kiro"])
+        self.run_parts()
+        folder.unlink()
+        folder.mkdir()
+        self.assertEqual(plugin_parts.attention(plugin_parts.view(self.included)), [])
+
     def test_a_kiro_skills_folder_that_disappears_is_not_made_again(self):
         self.run_parts()
         shutil.rmtree(self.kiro / "skills")
@@ -1084,7 +1117,7 @@ class OrdinarySharingTests(Installs, MacCopy):
 
 
 class WiringTests(Installs, MacCopy):
-    """Steps 6 and 7: the `plugin-parts` kind, the sync and watcher wiring, picks, status and list."""
+    """Steps 6 and 7: the `plugin-parts` kind, manual sync and session checks, picks, status and list."""
 
     def setUp(self):
         super().setUp()
@@ -1145,7 +1178,7 @@ class WiringTests(Installs, MacCopy):
         self.assertNotIn("plugin-parts", [change["key"].partition("/")[0] for data in apply.manifests()
                                           for change in data["changes"]])  # `undo` never sees them
 
-    def test_a_session_start_builds_no_mirror_and_leaves_it_to_the_watcher(self):
+    def test_a_session_reports_a_known_mirror_change_without_building(self):
         from agents_router.share import watch
 
         self.turn_on()
@@ -1159,28 +1192,25 @@ class WiringTests(Installs, MacCopy):
             return original(source, destination)
 
         with patch.object(plugin_parts, "_copy_file", counting):
-            outcome, _ = watch.background_sync("session")
+            outcome = watch.session(None, json.dumps({"cwd": str(self.user)}))
+            self.assertIn("1 change to sync", outcome)
             self.assertEqual(copied, [], outcome)
             self.assertEqual(json.loads(self.state_file.read_text())["plugins"]["infra@ntbx"]["version"], "1.6.1")
             self.assertEqual(self.links(), ["fmt", "tidy"])  # kept: the link path has no version
-            outcome, _ = watch.background_sync("watcher")  # the session left the signature unsaved
+            outcome = self.run_share("sync")
         self.assertTrue(copied, outcome)
         self.assertEqual(json.loads(self.state_file.read_text())["plugins"]["infra@ntbx"]["version"], "1.7.0")
         self.assertIn("Go 1.7", (self.kiro_skills / "fmt" / "SKILL.md").read_text())
-        self.assertEqual(watch.background_sync("watcher")[0], "nothing to write")  # agt's own writes moved the signature
-        self.assertEqual(watch.background_sync("watcher")[0], "nothing moved")
+        self.assertEqual(self.share_json("status")["to_sync"], 0)
 
-    def test_the_watch_list_has_the_plugin_inventory_with_only_plugin_parts_on(self):
-        from agents_router.share import watch
-
-        saved = settings.load()
-        included = commands._folders(load_config(), None, False, saved)[1]
-        inventory = {self.claude / "plugins" / "installed_plugins.json", self.claude / "settings.json",
-                     self.lab / "plugins" / "installed_plugins.json"}
-        self.assertFalse(inventory & set(watch.watched_files(saved, included)))
-        saved.plugin_parts = True
-        self.assertFalse(saved.plugins)
-        self.assertLessEqual(inventory, set(watch.watched_files(saved, included)))
+    def test_check_counts_links_and_mirrors_without_restoring_a_deleted_copy(self):
+        self.turn_on()
+        self.assertEqual(self.share_json("status")["to_sync"], 0)
+        (self.kiro_skills / "fmt").unlink()
+        self.assertEqual(self.share_json("status")["to_sync"], 0)
+        (self.claude / "plugins/installed_plugins.json").write_text('{"version":2,"plugins":{}}')
+        self.assertEqual(self.share_json("status")["to_sync"], 2)  # tidy's link and the obsolete mirror
+        self.assertEqual(self.share_json("sync")["to_sync"], 0)
 
     @unittest.skipIf(shutil.which("git") is None, "needs git")
     def test_a_listed_repo_builds_no_plugin_parts(self):
@@ -1399,7 +1429,6 @@ class WiringTests(Installs, MacCopy):
         before = (self.kiro_skills / "fmt" / "SKILL.md").read_text()
         self.install(self.claude, "infra@ntbx", "1.7.0", files={**INFRA, "skills/fmt/SKILL.md": FMT + "Go 1.7.\n"})
         shutil.rmtree(self.cache)
-        watch.background_sync("watcher")
         self.run_share("sync")
         self.assertEqual((self.kiro_skills / "fmt" / "SKILL.md").read_text(), before)  # nothing refreshed it
         self.assertEqual(json.loads(self.state_file.read_text())["plugins"]["infra@ntbx"]["version"], "1.6.1")

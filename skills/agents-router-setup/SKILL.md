@@ -20,7 +20,7 @@ If you can't run commands, follow the copy below. It matches the version this sk
 
 # Set up Agents Router (steps for an agent)
 
-You are installing, updating, repairing or removing Agents Router (`agt`) for the person you work with. Do the routine steps yourself. Ask them once, in one message, about the choices. At the end, tell them only what's left for them: logins and reloads. This guide is for agt 0.21.0 or newer; `agt guide setup` prints the copy that matches the installed version.
+You are installing, updating, repairing or removing Agents Router (`agt`) for the person you work with. Do the routine steps yourself. Ask them once, in one message, about the choices. At the end, tell them only what's left for them: logins and reloads. This guide is for agt 0.22.0 or newer; `agt guide setup` prints the copy that matches the installed version.
 
 ## 0. Before you start
 
@@ -188,7 +188,7 @@ Run `agt doctor`.
 
 Ask first, then work in this order. Only setting it up again undoes it.
 
-1. First run `agt config set usage.statusline false`. It restores every recorded status line, including profiles no longer listed. If a file cannot be restored, resolve the reported problem before removing agt's folders. Then `agt share disable` stops sharing and removes the watcher and agt's hook entries; its small launcher script goes with `~/.agents-router` in step 8. Add `--remove-copies` only if the person wants agt's copies gone.
+1. First run `agt config set usage.statusline false`. It restores every recorded status line, including profiles no longer listed. If a file cannot be restored, resolve the reported problem before removing agt's folders. Then `agt share disable` stops sharing and removes agt's session entries; its small launcher script goes with `~/.agents-router` in step 8. Add `--remove-copies` only if the person wants agt's copies gone.
 2. `agt rules --remove --target claude` (and `--target codex`), if the rules were installed.
 3. **Each Claude profile:** run `claude plugin uninstall agents-router@agents-router`, then `claude plugin marketplace remove agents-router`, once per profile, in that profile's environment.
    - For `~/.claude`, prefix both with `env -u CLAUDE_CONFIG_DIR`, because your session may have the variable set.

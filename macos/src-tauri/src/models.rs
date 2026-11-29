@@ -397,6 +397,31 @@ pub struct ShareMutation {
     pub fields: BTreeMap<String, Value>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ShareSyncReport {
+    Run {
+        written: Vec<Value>,
+        failed: Vec<ShareFailure>,
+        #[serde(flatten)]
+        pending: ShareCheck,
+    },
+    Off {
+        enabled: bool,
+        message: String,
+    },
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareFailure {
+    pub message: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ShareCheck {
+    pub check_complete: bool,
+    pub to_sync: Option<u64>,
+    pub waits: Option<u64>,
+    pub last_checked_at: Option<f64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActivityLog {
     pub workspace: Option<String>,
     pub entries: Vec<ActivityEntry>,
@@ -415,10 +440,18 @@ pub struct ActivityEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShareStatus {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_complete: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_checked_at: Option<f64>,
+    pub to_sync: u64,
+    pub waits: u64,
     #[serde(default)]
     pub folders: Vec<ShareFolder>,
     #[serde(default)]
     pub attention: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grouped_attention: Option<Vec<Value>>,
     #[serde(default)]
     pub conflicts: Vec<String>,
     #[serde(default)]
@@ -494,6 +527,7 @@ pub enum CommandKind {
     RolesShow,
     RolesConfig,
     ShareList,
+    ShareSync,
     ShareStatus,
     SharePick,
     ShareUndo,
@@ -517,6 +551,7 @@ impl CommandKind {
             Self::AccountsDisable => &["accounts", "disable"],
             Self::RolesShow => &["roles", "show"],
             Self::RolesConfig => &["roles", "config"],
+            Self::ShareSync => &["share", "sync", "--user-only"],
             Self::ShareList => &["share", "list"],
             Self::ShareStatus => &["share", "status", "--user-only"],
             Self::SharePick => &["share", "pick"],
@@ -558,6 +593,7 @@ pub enum Snapshot {
     Sharing(ShareList),
     ShareStatus(ShareStatus),
     ShareMutation(ShareMutation),
+    ShareSync(ShareSyncReport),
     Activity(ActivityLog),
     Error(ErrorEnvelope),
     Choice(NeedsChoice),
@@ -638,6 +674,7 @@ pub fn decode(kind: CommandKind, bytes: &[u8]) -> Result<Snapshot, String> {
         }
         CommandKind::RolesShow => parse!(RolesShow, Roles),
         CommandKind::RolesConfig => parse!(RolesConfig, RolesConfig),
+        CommandKind::ShareSync => parse!(ShareSyncReport, ShareSync),
         CommandKind::ShareList => parse!(ShareList, Sharing),
         CommandKind::ShareStatus => parse!(ShareStatus, ShareStatus),
         CommandKind::SharePick
@@ -687,7 +724,12 @@ pub const FIXTURES: &[(&str, CommandKind)] = &[
     ("share-pick-needs-choice.json", CommandKind::SharePick),
     ("share-pick-in.json", CommandKind::SharePick),
     ("share-pick-not-in.json", CommandKind::SharePick),
-    ("share-sync-backed.json", CommandKind::ShareUndo),
+    ("share-sync-backed.json", CommandKind::ShareSync),
+    ("share-sync-partial.json", CommandKind::ShareSync),
+    ("share-sync-failed.json", CommandKind::ShareSync),
+    ("share-sync-empty.json", CommandKind::ShareSync),
+    ("share-sync-incomplete.json", CommandKind::ShareSync),
+    ("share-sync-off.json", CommandKind::ShareSync),
     ("activity-log-backed.json", CommandKind::ActivityLog),
     ("share-undo.json", CommandKind::ShareUndo),
     ("share-kinds-add.json", CommandKind::ShareKindsAdd),
@@ -695,6 +737,8 @@ pub const FIXTURES: &[(&str, CommandKind)] = &[
     ("share-kinds-unchanged.json", CommandKind::ShareKindsAdd),
     ("share-status-off.json", CommandKind::ShareStatus),
     ("share-status-waiting.json", CommandKind::ShareStatus),
+    ("share-status-incomplete.json", CommandKind::ShareStatus),
+    ("share-status-grouped.json", CommandKind::ShareStatus),
     ("accounts-list-locked.json", CommandKind::AccountsList),
     (
         "accounts-add-check-error.json",

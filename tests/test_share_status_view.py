@@ -8,6 +8,7 @@ import re
 import unittest
 from unittest.mock import patch
 
+import helpers  # isolates the test process from user settings
 from test_share_plan import FLAGS, MacCopy
 from test_share_sync import ProjectFixture, YES, age
 
@@ -91,7 +92,7 @@ class SessionLineTests(MacCopy):
         waits = [plugin_wait("diagrams", "claude"), plugin_wait("diagrams", "claude-lab")]
         waits += [plugin_wait(name, "codex") for name in ("deck", "drafts", "formatter")]
         fsutil.write_json(attention.path(), {"entries": waits})
-        lines = watch.attention_lines(remember=False)
+        lines = watch.attention_lines()
         self.assertEqual(len(lines), 4)
         self.assertEqual(lines[0], "agt share: plugin diagrams waits for your answer before it goes to claude and claude-lab: "
                                    "Codex doesn't load its agents (reviewer); "
@@ -104,7 +105,7 @@ class SessionLineTests(MacCopy):
                   "id": "failing:plugins/formatter@tools:codex", "kind": "failing", "who": "action",
                   "message": "agt couldn't install plugin formatter in codex: `codex plugin add formatter@tools` failed (exit 1)"}
         fsutil.write_json(attention.path(), {"entries": [failed]})
-        self.assertEqual(watch.attention_lines(remember=False),
+        self.assertEqual(watch.attention_lines(),
                          ["agt share: agt couldn't install plugin formatter in codex; `agt share status` shows what to run."])
 
     def test_a_failed_write_names_its_folders_and_points_at_status(self):
@@ -112,7 +113,7 @@ class SessionLineTests(MacCopy):
         failed = {"id": "failing:agents/dana", "kind": "failing", "item": "agents/dana", "who": "action",
                   "message": "agt couldn't write dana in the last 3 runs: disk full", "fix": [], "folders": ["codex"], "runs": 3}
         fsutil.write_json(attention.path(), {"entries": [failed]})
-        self.assertEqual(watch.attention_lines(remember=False),
+        self.assertEqual(watch.attention_lines(),
                          ["agt share: agt couldn't write dana in codex (3 runs in a row); `agt share status` shows why."])
 
     def test_the_badge_counts_what_status_counts(self):
@@ -123,8 +124,9 @@ class SessionLineTests(MacCopy):
     def test_a_grouped_line_is_marked_shown_for_every_folder(self):
         run("share", *YES)
         fsutil.write_json(attention.path(), {"entries": [plugin_wait("diagrams", "claude"), plugin_wait("diagrams", "claude-lab")]})
-        self.assertEqual(len(watch.attention_lines()), 1)
-        self.assertEqual(watch.attention_lines(), [])
+        shown = {}
+        self.assertEqual(len(watch.attention_lines(shown=shown)), 1)
+        self.assertEqual(watch.attention_lines(shown=shown), [])
 
 
 class NarrowTableTests(MacCopy):
@@ -152,13 +154,15 @@ class StatusTests(MacCopy):
     def test_status_off_and_all_in_sync(self):
         self.assertEqual(run("share", "status"), (0, "agt share  not set up yet\n"
                                                      "  See what it would do  agt share enable --dry-run\n"))
+        off = json.loads(run("share", "status", "--json")[1])
+        self.assertEqual((off["to_sync"], off["waits"], off["to_write"], off["repos"]), (0, 0, 0, []))
         run("share", *YES)
         code, out = run("share", "status")
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines()[:5], ["agt share  on, all in sync", "",
                                                 "  Folders   claude-lab, claude, codex, kiro",
                                                 "  Shared    5 agents and skills in sync, 11 not shared",
-                                                "  Watcher   on, no run yet"])
+                                                "  Sync      manual"])
         code, out = run("share", "sync")
         self.assertEqual((code, out), (0, "agt share sync  ✓ everything is in sync, nothing to write\n"))
 
@@ -188,7 +192,7 @@ class UserOnlyTests(ProjectFixture, MacCopy):
               patch.object(scope, "busy") as busy):
             code, out = run("share", "status", "--user-only", "--json")
             self.assertEqual(code, 0, out)
-            self.assertEqual(json.loads(out), {**full, "repos": []})
+            self.assertEqual(json.loads(out), {**full, "repos": [], "waits": 0})
             code, out = run("share", "status", "--user-only")
             self.assertEqual(code, 0, out)
             self.assertIn("all in sync", out)

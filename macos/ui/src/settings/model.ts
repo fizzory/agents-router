@@ -68,8 +68,8 @@ export const accountMatches = (model: AccountModel, query: string) => has(query,
 export interface ShareCellModel { label: string; included: boolean; editable: boolean; reason: string; command: string }
 export interface ShareItemModel { id: string; kind: string; name: string; cells: ShareCellModel[] }
 export interface Waiting { item?: string; message: string; command: string }
-export interface SharingData { listing: { enabled?: boolean; folders?: { label: string; cli: string; path: string }[]; items?: unknown[] }; status: unknown; config: ConfigShow }
-export interface SharingModel { enabled: boolean; state: string | null; command: string; waiting: Waiting[]; items: ShareItemModel[] }
+export interface SharingData { listing: { enabled?: boolean; folders?: { label: string; cli: string; path: string }[]; items?: unknown[] }; status: { enabled?: boolean; check_complete?: boolean; last_checked_at?: number | null; to_sync?: number | null; waits?: number | null; grouped_attention?: unknown[]; attention?: unknown[] }; config: ConfigShow }
+export interface SharingModel { enabled: boolean; toSync: number; state: string | null; command: string; waiting: Waiting[]; items: ShareItemModel[] }
 export const sharingModel = (data: SharingData) => sharingModelJs(data.listing, data.status) as SharingModel;
 export const shareRowMatches = (row: ConfigRow, query: string) => has(query, SHARE_NAMES[row.key], row.key, row.description);
 export const itemMatches = (item: ShareItemModel, query: string) => has(query, item.name, item.kind, item.id);

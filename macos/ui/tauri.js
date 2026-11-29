@@ -8,7 +8,7 @@ export const refreshUsage = () => invoke("refresh_usage");
 export const hidePopover = () => invoke("hide_popover");
 export const showPopoverMenu = ({ x, y }) => invoke("show_popover_menu", { x, y });
 export const setPopoverHeight = ({ height, durationMs, curve }) => invoke("set_popover_height", { height, durationMs, curve });
-export const openSettings = ({ runtime = null, account = null, install = false } = {}) => invoke("open_settings", { runtime, account, install });
+export const openSettings = ({ runtime = null, account = null, install = false, waiting = false } = {}) => invoke("open_settings", { runtime, account, install, waiting });
 export const loginAccount = (runtime, account) => invoke("login_account", { runtime, account });
 export const getLoginCommand = (runtime, account) => invoke("get_login_command", { runtime, account });
 // Native context-menu callbacks do not carry WebKit user activation.
@@ -37,7 +37,11 @@ export const accountsToggle = (runtime, account, enabled) => invoke("accounts_to
 export const accountsLogin = (runtime, account) => invoke("accounts_login", { runtime, account });
 export const accountsAdd = (runtime, account) => invoke("accounts_add", { runtime, account });
 export const shareList = () => invoke("share_list");
-export const shareStatus = () => invoke("share_status");
+export const shareStatus = (recordCheck = false) => invoke("share_status", { recordCheck });
+export const shareSync = () => invoke("share_sync");
+export const getShareSyncStatus = () => invoke("get_share_sync_status");
+export const getSharePending = () => invoke("get_share_pending");
+export const onShareSyncStatus = handler => listen("share-sync-status", ({ payload }) => handler(payload));
 export const shareKind = (kind, enabled) => invoke("share_kind", { kind, enabled });
 export const sharePick = (item, label, included) => invoke("share_pick", { item, label, included });
 export const activityLog = () => invoke("activity_log");

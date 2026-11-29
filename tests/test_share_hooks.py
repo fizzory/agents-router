@@ -8,6 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+import helpers  # isolates the test process from user settings
 from test_share_items import ItemBase
 
 from agents_router.share import hooks, providers, settings, triggers, watch
@@ -118,6 +119,15 @@ class HookTests(ItemBase):
         self.assertEqual(self.run_entry(command, self.shell("rm -rf x"), {"AGT_DEPTH": "1"}), (0, "", ""))  # workers: neutral
         self.assertIn("nothing to write", self.share("sync"))
 
+    def test_a_missing_approved_entry_counts_once_and_clears_after_sync(self):
+        self.enable("--hooks", "on")
+        self.share("pick", f"hooks/{NAME}", "--in", "codex")
+        self.assertEqual(json.loads(self.share("status", "--json"))["to_sync"], 0)
+        (self.user / ".codex/hooks.json").unlink()
+        self.assertEqual(json.loads(self.share("status", "--json"))["to_sync"], 1)
+        self.assertEqual(json.loads(self.share("sync", "--user-only", "--json"))["to_sync"], 0)
+        self.assertTrue(self.copy_command(self.codex_hooks()))
+
     def hook(self):
         return next(hook for hook in hooks.read(watch_included())[0] if hook.name == NAME)
 
@@ -128,9 +138,8 @@ class HookTests(ItemBase):
         codex = (self.user / ".codex" / "hooks.json").read_bytes()
         self.script.write_text(GUARD.replace("no rm -rf here", "still no"), encoding="utf-8")
         self.assertEqual(self.run_entry(command, self.shell("rm -rf x")), (0, "", ""))  # it does nothing now
-        # A sync (the watcher runs one within a minute) must not approve the change for you.
+        # A sync must not approve the change for you.
         self.share("sync")
-        watch.background_sync("watcher", if_stale=False)
         self.assertEqual((self.user / ".codex" / "hooks.json").read_bytes(), codex)  # no new entry for Codex to trust
         self.assertEqual(self.run_entry(self.copy_command(self.codex_hooks()), self.shell("rm -rf x")), (0, "", ""))
         status = self.share("status", code=0)

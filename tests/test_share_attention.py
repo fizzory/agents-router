@@ -4,6 +4,7 @@ import json
 import os
 from unittest.mock import patch
 
+import helpers  # isolates the test process before any agt imports
 from test_share_items import ItemBase
 from test_share_plan import FLAGS
 from test_share_sync import age
@@ -104,11 +105,12 @@ class FreezeTests(ItemBase):
             self.assertFalse(os.path.lexists(self.kiro_skills / "extra-0"))
             self.assertNotIn("stopped", self.record("skills/extra-0"))
         entry = self.entries()["frozen:folder:kiro"]
-        self.assertEqual(entry["fix"], ["agt share sync --allow-deletes kiro", "agt share sync --refill kiro"])
+        self.assertEqual(entry["fix"], ["agt share sync --user-only --allow-deletes kiro", "agt share sync --user-only --refill kiro"])
         code, out = self.run_share("status")
         self.assertEqual(code, 1)
         self.assertIn("  ! skills in kiro\n    4 of 7 skills disappeared from kiro at once", out)
-        self.assertRegex(out, r"\n    Keep them out +agt share sync --allow-deletes kiro\n    Put them back +agt share sync --refill kiro\n")
+        self.assertRegex(out, r"\n    Keep them out +agt share sync --user-only --allow-deletes kiro\n"
+                              r"    Put them back +agt share sync --user-only --refill kiro\n")
 
     def test_refill_puts_the_copies_back(self):
         self.share("sync")

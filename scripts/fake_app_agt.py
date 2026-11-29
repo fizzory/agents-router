@@ -35,6 +35,7 @@ elif "--json" in args:
         ("accounts", "enable"): "accounts-enable.json",
         ("accounts", "disable"): "accounts-disable.json",
         ("share", "list"): "share-list-kinds.json",
+        ("share", "sync"): "share-sync-backed.json",
         ("share", "status"): "share-status-waiting.json",
         ("share", "pick"): "share-pick-in.json",
         ("share", "undo"): "share-undo.json",

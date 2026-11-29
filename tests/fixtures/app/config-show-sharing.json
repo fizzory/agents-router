@@ -52,7 +52,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -99,7 +99,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": true,
@@ -146,7 +146,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -193,7 +193,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -217,7 +217,7 @@
       "shown": "true",
       "source": "user",
       "file": "<ROOT>/agt/settings.toml",
-      "line": 34,
+      "line": 32,
       "description": "agt's tap in each Claude Code profile's status line: live usage for the menu bar and job routing. Your status line still runs.",
       "needs_user_words": false,
       "user_only": true,
@@ -237,8 +237,8 @@
           "present": true,
           "value": true,
           "file": "<ROOT>/agt/settings.toml",
-          "line": 34,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "line": 32,
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -283,7 +283,7 @@
           "value": "~/.claude",
           "file": "<ROOT>/agt/settings.toml",
           "line": 2,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -328,7 +328,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -379,7 +379,7 @@
           ],
           "file": "<ROOT>/agt/settings.toml",
           "line": 4,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -426,7 +426,7 @@
           "value": true,
           "file": "<ROOT>/agt/settings.toml",
           "line": 3,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -476,7 +476,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -523,7 +523,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -570,7 +570,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -617,7 +617,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -667,7 +667,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -714,7 +714,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -761,7 +761,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -815,7 +815,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -862,7 +862,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -909,7 +909,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -956,7 +956,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1003,7 +1003,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1053,7 +1053,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1100,7 +1100,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1147,7 +1147,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1194,7 +1194,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1239,7 +1239,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1284,7 +1284,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1329,7 +1329,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1374,7 +1374,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1419,7 +1419,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1466,7 +1466,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1511,7 +1511,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1556,7 +1556,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1601,7 +1601,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1647,7 +1647,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1694,7 +1694,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1744,7 +1744,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1791,7 +1791,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1838,7 +1838,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1885,7 +1885,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1935,7 +1935,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -1982,7 +1982,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2029,7 +2029,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2083,7 +2083,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2130,7 +2130,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2177,7 +2177,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2224,7 +2224,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2271,7 +2271,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2321,7 +2321,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2368,7 +2368,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2415,7 +2415,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2462,7 +2462,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2507,7 +2507,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2552,7 +2552,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2597,7 +2597,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2642,7 +2642,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2687,7 +2687,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2734,7 +2734,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2781,7 +2781,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2833,7 +2833,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2884,7 +2884,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2937,7 +2937,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -2982,7 +2982,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3027,7 +3027,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3073,7 +3073,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3120,7 +3120,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3170,7 +3170,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3217,7 +3217,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3264,7 +3264,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3311,7 +3311,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3361,7 +3361,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3408,7 +3408,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3455,7 +3455,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3509,7 +3509,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3556,7 +3556,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3603,7 +3603,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3650,7 +3650,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3697,7 +3697,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3747,7 +3747,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3794,7 +3794,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3841,7 +3841,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3888,7 +3888,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3933,7 +3933,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -3978,7 +3978,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4023,7 +4023,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4068,7 +4068,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4113,7 +4113,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4160,7 +4160,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4211,7 +4211,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4258,7 +4258,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4305,7 +4305,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4352,7 +4352,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4397,7 +4397,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4442,7 +4442,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4488,7 +4488,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4535,7 +4535,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4585,7 +4585,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4632,7 +4632,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4679,7 +4679,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4726,7 +4726,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4776,7 +4776,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4823,7 +4823,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4870,7 +4870,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4924,7 +4924,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -4971,7 +4971,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5018,7 +5018,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5065,7 +5065,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5112,7 +5112,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5162,7 +5162,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5209,7 +5209,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5256,7 +5256,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5303,7 +5303,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5348,7 +5348,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5393,7 +5393,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5438,7 +5438,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5483,7 +5483,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5528,7 +5528,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5579,7 +5579,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5626,7 +5626,7 @@
           "value": true,
           "file": "<ROOT>/agt/settings.toml",
           "line": 12,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5679,7 +5679,7 @@
           ],
           "file": "<ROOT>/agt/settings.toml",
           "line": 13,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5704,7 +5704,7 @@
       "source": "user",
       "file": "<ROOT>/agt/settings.toml",
       "line": 15,
-      "description": "New items go to every CLI on their own (on), wait for you (off), or a list of kinds.",
+      "description": "Copy eligible new items on the next agt share sync (on), wait for you to pick (off), or copy only the listed kinds.",
       "needs_user_words": false,
       "user_only": true,
       "changed_by": null,
@@ -5724,7 +5724,7 @@
           "value": false,
           "file": "<ROOT>/agt/settings.toml",
           "line": 15,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5772,7 +5772,7 @@
           "value": "allow-if-shell",
           "file": "<ROOT>/agt/settings.toml",
           "line": 14,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5796,7 +5796,7 @@
       "shown": "block",
       "source": "user",
       "file": "<ROOT>/agt/settings.toml",
-      "line": 18,
+      "line": 16,
       "description": "Share each CLI's instruction file: off, block (agt's marked block) or whole.",
       "needs_user_words": false,
       "user_only": true,
@@ -5820,8 +5820,8 @@
           "present": true,
           "value": "block",
           "file": "<ROOT>/agt/settings.toml",
-          "line": 18,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "line": 16,
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5869,7 +5869,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5893,7 +5893,7 @@
       "shown": "true",
       "source": "user",
       "file": "<ROOT>/agt/settings.toml",
-      "line": 19,
+      "line": 17,
       "description": "Share your user MCP servers between your CLIs (one with a secret written into it, or set up for one CLI, stays put).",
       "needs_user_words": false,
       "user_only": true,
@@ -5913,8 +5913,8 @@
           "present": true,
           "value": true,
           "file": "<ROOT>/agt/settings.toml",
-          "line": 19,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "line": 17,
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5938,7 +5938,7 @@
       "shown": "true",
       "source": "user",
       "file": "<ROOT>/agt/settings.toml",
-      "line": 20,
+      "line": 18,
       "description": "List your hooks for sharing; each copy runs only after you approve it for that CLI.",
       "needs_user_words": false,
       "user_only": true,
@@ -5958,8 +5958,8 @@
           "present": true,
           "value": true,
           "file": "<ROOT>/agt/settings.toml",
-          "line": 20,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "line": 18,
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -5983,7 +5983,7 @@
       "shown": "true",
       "source": "user",
       "file": "<ROOT>/agt/settings.toml",
-      "line": 21,
+      "line": 19,
       "description": "Install your plugins in your other Claude Code and Codex folders, where they fit.",
       "needs_user_words": false,
       "user_only": false,
@@ -6005,8 +6005,8 @@
           "present": true,
           "value": true,
           "file": "<ROOT>/agt/settings.toml",
-          "line": 21,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "line": 19,
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -6053,142 +6053,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
-        },
-        "workspace": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.toml",
-          "line": null,
-          "revision": "45bc4e1bb28c406c04c35cde0e2c7145b71264aa9f30fa7423ceceb56ac3b550"
-        },
-        "local": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.local.toml",
-          "line": null,
-          "revision": "ff7b1c9a01d3942270ceaa649ef42bc59bb8eb7662a4d3a46629f3c9f31b7615"
-        }
-      }
-    },
-    {
-      "key": "share.watcher",
-      "value": false,
-      "shown": "false",
-      "source": "user",
-      "file": "<ROOT>/agt/settings.toml",
-      "line": 16,
-      "description": "The background watcher (macOS): a sync every minute and when a shared folder changes.",
-      "needs_user_words": false,
-      "user_only": true,
-      "changed_by": null,
-      "applies": "once (agt updates the watcher and its hook entries now)",
-      "kind": "bool",
-      "choices": [],
-      "minimum": null,
-      "cap": false,
-      "editable": true,
-      "accepted_levels": [
-        "user"
-      ],
-      "still_limited_by": [],
-      "levels": {
-        "user": {
-          "present": true,
-          "value": false,
-          "file": "<ROOT>/agt/settings.toml",
-          "line": 16,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
-        },
-        "workspace": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.toml",
-          "line": null,
-          "revision": "45bc4e1bb28c406c04c35cde0e2c7145b71264aa9f30fa7423ceceb56ac3b550"
-        },
-        "local": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.local.toml",
-          "line": null,
-          "revision": "ff7b1c9a01d3942270ceaa649ef42bc59bb8eb7662a4d3a46629f3c9f31b7615"
-        }
-      }
-    },
-    {
-      "key": "share.push_on_save",
-      "value": false,
-      "shown": "false",
-      "source": "user",
-      "file": "<ROOT>/agt/settings.toml",
-      "line": 17,
-      "description": "A save in Claude Code inside a shared folder spreads within seconds.",
-      "needs_user_words": false,
-      "user_only": true,
-      "changed_by": null,
-      "applies": "once (agt updates the watcher and its hook entries now)",
-      "kind": "bool",
-      "choices": [],
-      "minimum": null,
-      "cap": false,
-      "editable": true,
-      "accepted_levels": [
-        "user"
-      ],
-      "still_limited_by": [],
-      "levels": {
-        "user": {
-          "present": true,
-          "value": false,
-          "file": "<ROOT>/agt/settings.toml",
-          "line": 17,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
-        },
-        "workspace": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.toml",
-          "line": null,
-          "revision": "45bc4e1bb28c406c04c35cde0e2c7145b71264aa9f30fa7423ceceb56ac3b550"
-        },
-        "local": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.local.toml",
-          "line": null,
-          "revision": "ff7b1c9a01d3942270ceaa649ef42bc59bb8eb7662a4d3a46629f3c9f31b7615"
-        }
-      }
-    },
-    {
-      "key": "share.notify",
-      "value": true,
-      "shown": "true",
-      "source": "default",
-      "file": null,
-      "line": null,
-      "description": "macOS notifications for conflicts and other urgent items, at most once an hour.",
-      "needs_user_words": false,
-      "user_only": true,
-      "changed_by": null,
-      "applies": "the watcher's next run",
-      "kind": "bool",
-      "choices": [],
-      "minimum": null,
-      "cap": false,
-      "editable": true,
-      "accepted_levels": [
-        "user"
-      ],
-      "still_limited_by": [],
-      "levels": {
-        "user": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/agt/settings.toml",
-          "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,
@@ -6217,7 +6082,7 @@
       "needs_user_words": false,
       "user_only": true,
       "changed_by": null,
-      "applies": "once (agt updates the watcher and its hook entries now)",
+      "applies": "once (agt updates its session entries now)",
       "kind": "bool",
       "choices": [],
       "minimum": null,
@@ -6233,7 +6098,7 @@
           "value": null,
           "file": "<ROOT>/agt/settings.toml",
           "line": null,
-          "revision": "8bd05e81a921b23af58221489d05aa418530179d826ec8d72cb9b1bb654a1d5d"
+          "revision": "61524d2ce641c46a21ec5753e3346ca126438e8ba4f1885e7e88d1f98898fc2c"
         },
         "workspace": {
           "present": false,

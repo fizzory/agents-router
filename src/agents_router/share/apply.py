@@ -41,7 +41,7 @@ import time
 from typing import Callable, Iterator
 
 from agents_router import fsutil, synclog
-from agents_router.share import engine, frontmatter, gitexclude, kiro_json, model, names, normalize, toolmap
+from agents_router.share import engine, frontmatter, gitexclude, kiro_json, model, names, normalize, report_completed, toolmap
 from agents_router.share import plan as planner
 from agents_router.share.state import State, save as save_state, share_dir
 
@@ -652,14 +652,13 @@ def new_run_id() -> str:
 
 def apply(plan: planner.Plan, current: State, *, home: Path | None = None, op: str = "sync",
           run: str | None = None, prior: list[Outcome] | None = None, records: dict | None = None,
-          command: str | None = None, log: dict | None = None, trigger: str = "command") -> Result:
+          command: str | None = None, log: dict | None = None) -> Result:
     """Make the plan's changes and record them. Call it holding `lock()`, after `replay()`.
 
     `op` names the command for the manifest. `prior` holds writes the command already made in this
     run (undo's restores), so the manifest lists them too. `records` keeps state records the command
     drops (`rm`), so undo can bring them back. The run goes to agt's log as `command` (by default
-    `agt share <op>`), with `log`'s fields added. `trigger` says what started it: a command, the
-    watcher, a session start, a save in Claude Code or an MCP server start.
+    `agt share <op>`), with `log`'s fields added.
     """
 
     started = time.monotonic()
@@ -681,7 +680,8 @@ def apply(plan: planner.Plan, current: State, *, home: Path | None = None, op: s
             continue
         holders = {label: copy for copy in item.copies for label in copy.labels}
         if decision.action == "rename":
-            result.outcomes += _apply_rename(item, grouped.get(item.key, []), by_label, current, result, op)
+            renamed = _apply_rename(item, grouped.get(item.key, []), by_label, current, result, op)
+            result.outcomes.extend(report_completed(outcome) for outcome in renamed)
             save_state(current, rotate=rotate)
             rotate = False
             continue
@@ -712,7 +712,7 @@ def apply(plan: planner.Plan, current: State, *, home: Path | None = None, op: s
                     made.append(change.path)
                 elif change.action == "remove":
                     removed.append(change.path)
-            outcomes.append(outcome)
+            outcomes.append(report_completed(outcome))
         result.outcomes += outcomes
         # A copy kept as your own file isn't agt's any more: its line leaves the repo's exclude file.
         released.extend(holders[label].entries.get(label, holders[label].path)
@@ -735,7 +735,8 @@ def apply(plan: planner.Plan, current: State, *, home: Path | None = None, op: s
         save_state(current, rotate=rotate)
         rotate = False
     if plan.claude_import is not None:
-        result.outcomes += _apply_import(plan.claude_import, current, result.run, made, removed, released)
+        imported = _apply_import(plan.claude_import, current, result.run, made, removed, released)
+        result.outcomes.extend(report_completed(outcome) for outcome in imported)
         save_state(current, rotate=rotate)
         rotate = False
     if rotate:
@@ -748,7 +749,7 @@ def apply(plan: planner.Plan, current: State, *, home: Path | None = None, op: s
         result.unlisted = gitexclude.update(released, remove=True)
     write_manifest(result, op, records)
     journal_path().unlink(missing_ok=True)
-    _log(plan, result, command or f"agt share {op}", started, log, trigger)
+    _log(plan, result, command or f"agt share {op}", started, log)
     return result
 
 
@@ -862,16 +863,13 @@ def log_changes(outcomes: list[Outcome]) -> list[dict]:
             for o in outcomes]
 
 
-def _log(plan: planner.Plan, result: Result, command: str, started: float, extra: dict | None,
-         trigger: str = "command") -> None:
-    if trigger != "command" and not result.outcomes and not result.replayed:
-        return  # a background run that changed nothing isn't a line (the watcher runs every minute)
+def _log(plan: planner.Plan, result: Result, command: str, started: float, extra: dict | None) -> None:
     changes = log_changes(result.outcomes)
     kept = [{"item": item.key, "label": label} for item in plan.items for label, how in item.drops.items() if how == "release"]
     conflicts = sorted(item.key for item in plan.items if item.decision and item.decision.action == engine.CONFLICT)
     names = {o.name for o in result.outcomes} | {entry["item"].partition("/")[2] for entry in kept} | \
         {key.partition("/")[2] for key in conflicts}
-    synclog.append({"type": "sync", **synclog.where(None), "command": command, "trigger": trigger, "run": result.run,
+    synclog.append({"type": "sync", **synclog.where(None), "command": command, "trigger": "command", "run": result.run,
                     "items": sorted(names), "changes": changes, "kept": kept, "conflicts": conflicts,
                     "seconds": round(time.monotonic() - started, 3), **(extra or {})})
 

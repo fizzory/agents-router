@@ -42,7 +42,7 @@ import time
 from typing import Any
 
 from agents_router import fsutil
-from agents_router.share import exclude, frontmatter, gitexclude, names, plugins, providers, state
+from agents_router.share import exclude, frontmatter, gitexclude, names, plugins, providers, state, report_completed
 
 KIND = exclude.PLUGIN_PARTS
 COMMANDS = ".agt-commands"  # the command skills' folder inside a mirror
@@ -216,7 +216,6 @@ class Projection:
     edited: bool = False  # the mirror had changed since agt built it, and went to `backup`
     failed: str | None = None  # the build failed; the mirror and record are the earlier ones
     held: str | None = None  # its source can't be read now, so the earlier mirror and record stay as they are
-    deferred: bool = False  # it needs a build, which this run (a session start or a save) leaves to the next sync
 
 
 def default_root() -> Path:
@@ -623,36 +622,25 @@ def _from_record(source: Source, mirror: Path, record: dict[str, Any]) -> Projec
 
 
 def refresh(source: Source, root: Path, previous: dict[str, Any] | None = None, *,
-            backup: Callable[[Path], None] | None = None, build: bool = True) -> Projection:
+            backup: Callable[[Path], None] | None = None) -> Projection:
     """Build or keep the mirror of one plugin under `root`.
 
     `previous` is the record this returned last time. With the same source, version and source mtimes, and a
     mirror that still matches its record, nothing is built or hashed. A mirror that changed since agt built it
-    (or one agt has no record of) is passed to `backup` before it's replaced. Without `build` (a session start or
-    a save), a mirror that needs building or hashing keeps its earlier record, marked `deferred`, and nothing is
-    copied: the watcher or `agt share sync` builds it.
+    (or one agt has no record of) is passed to `backup` before it's replaced.
     """
 
     mirror = mirror_path(root, source.id)
     previous = previous if isinstance(previous, dict) else None
     exists = os.path.lexists(mirror)
-    # Without `build`, a change known before any tree is walked (no mirror or record, a link in its place, another
-    # root or version) defers at once.
-    if not build and (previous is None or not exists or mirror.is_symlink() or previous.get("root") != str(source.root)
-                      or previous.get("version") != source.version):
-        return _deferred(source, mirror, previous)
     try:
         signature = _signature(source.root)
     except OSError as exc:
         return _failed(source, mirror, previous, f"agt can't read {source.root} ({exc})")
-    if not build and signature != previous.get("source_signature"):
-        return _deferred(source, mirror, previous)  # the mirror tree needn't be walked either
     edited = False
     if exists and previous is not None:
         mirror_signature = None if mirror.is_symlink() else _signature(mirror)
         if mirror_signature is not None and mirror_signature != previous.get("mirror_signature"):
-            if not build:
-                return _deferred(source, mirror, previous)
             if _digest(mirror) == previous.get("digest"):
                 previous = {**previous, "mirror_signature": mirror_signature}  # touched, not changed
             else:
@@ -667,8 +655,6 @@ def refresh(source: Source, root: Path, previous: dict[str, Any] | None = None, 
             return projection
     elif exists:
         edited = True
-    if not build:
-        return _deferred(source, mirror, previous)
     try:
         root.mkdir(parents=True, exist_ok=True)
         mirror.parent.mkdir(parents=True, exist_ok=True)
@@ -714,12 +700,6 @@ def _failed(source: Source, mirror: Path, previous: dict[str, Any] | None, why: 
     return projection
 
 
-def _deferred(source: Source, mirror: Path, previous: dict[str, Any] | None) -> Projection:
-    projection = _from_record(source, mirror, previous) if previous is not None else Projection(source.id, source, mirror)
-    projection.deferred = True
-    return projection
-
-
 def _held(plugin_id: str, record: dict[str, Any], root: Path, why: str) -> Projection:
     source = Source(plugin_id, str(record.get("source") or ""), Path(str(record.get("folder") or "")),
                     str(record.get("version") or ""), Path(str(record.get("root") or "")))
@@ -736,7 +716,7 @@ class Outcome:
 
 def project(included: list[providers.Provider], root: Path | None = None,
             previous: dict[str, dict[str, Any]] | None = None, *,
-            backup: Callable[[str, Path], None] | None = None, build: bool = True) -> Outcome:
+            backup: Callable[[str, Path], None] | None = None) -> Outcome:
     """Pick a source for each plugin in the included Claude folders and build or keep its mirror.
 
     `previous` maps plugin id -> the record of the last run; `backup(plugin_id, folder)` receives a mirror that
@@ -758,7 +738,7 @@ def project(included: list[providers.Provider], root: Path | None = None,
             outcome.projections[plugin_id] = _held(plugin_id, record, root, why)
         elif plugin_id in selection.sources:
             keep = (lambda folder, plugin_id=plugin_id: backup(plugin_id, folder)) if backup is not None else None
-            outcome.projections[plugin_id] = refresh(selection.sources[plugin_id], root, record, backup=keep, build=build)
+            outcome.projections[plugin_id] = refresh(selection.sources[plugin_id], root, record, backup=keep)
     return outcome
 
 
@@ -793,7 +773,6 @@ class Result:
     outcome: Outcome | None = None
     problem: str | None = None  # why the run changed nothing at all (a damaged state file)
     issues: list[dict[str, Any]] = field(default_factory=list)  # what isn't linked: conflicts, failed builds (attention), clashes (notes)
-    deferred: list[str] = field(default_factory=list)  # plugins whose build this run left to the next sync
     state: dict[str, Any] | None = None  # `plugin-parts.json` as this run left it (None: the run didn't get that far)
 
     @property
@@ -883,7 +862,7 @@ def _user_skills(included: list[providers.Provider], root: Path) -> dict[str, st
     return found
 
 
-def run(included: list[providers.Provider], run_id: str, *, root: Path | None = None, build: bool = True,
+def run(included: list[providers.Provider], run_id: str, *, root: Path | None = None,
         picks: Any = None, restore: dict[str, list[str]] | None = None) -> Result:
     """One plugin-parts run for your user folders: build or keep each plugin's mirror, then make each Kiro skills
     folder hold a link per mirror skill, and keep `plugin-parts.json`.
@@ -905,9 +884,6 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
     | A link agt can't move away | its mirror and record stay until the link is gone |
     | A Kiro skills folder agt linked or shared skills into before, missing now | nothing is linked or removed there, and its records stay, until it's back |
     | A Kiro skills folder that is another CLI's folder, or agt's, under another name (a link either way) | nothing is linked or removed there, and it's an attention entry |
-
-    Without `build` (a session start or a save), no mirror is built or hashed: those plugins keep their earlier
-    mirror and links, and their ids are in `Result.deferred` for the next sync.
     """
 
     from agents_router.share import scope
@@ -927,20 +903,7 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
         return result
     previous = {plugin_id: record for plugin_id, record in (saved.get("plugins") or {}).items()
                 if isinstance(record, dict) and _valid_id(plugin_id)}
-    stopped = _stopped(saved)
-    waiting = _waiting(targets, included, previous, result)
-    # A link agt made that you deleted since: that skill stops going to that Kiro folder. A folder that's gone
-    # altogether stops nothing, and neither does one agt left alone last run (missing, or another CLI's folder under
-    # another name): back as a folder of its own, it gets its links again.
-    was_waiting = set(saved.get("waiting") or []) if isinstance(saved.get("waiting"), list) else set()
-    for provider in targets:
-        folder = provider.writable("skills").path
-        if provider.label in waiting or provider.label in was_waiting or not folder.is_dir():
-            continue
-        for record in previous.values():
-            for name in (record.get("links") or {}).get(provider.label) or []:
-                if not os.path.lexists(folder / str(name)):
-                    stopped.setdefault(names.identity(str(name)), set()).add(provider.label)
+    waiting, stopped = _target_state(targets, included, saved, previous, result)
     for key, labels in (restore or {}).items():  # `pick --in`: wanted there again, a link deleted just now too
         if key in stopped:
             stopped[key] -= set(labels)
@@ -953,10 +916,10 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
     def keep_mirror(plugin_id: str, folder: Path) -> None:
         name, _, market = plugin_id.partition("@")
         moved = backups.move(folder, "mirrors", market, name)
-        result.changes.append(Written(plugin_id, "", "backup", mirror_path(root, plugin_id), True,
-                                      "the mirror agt replaced, edits included", moved))
+        result.changes.append(report_completed(Written(plugin_id, "", "backup", mirror_path(root, plugin_id), True,
+                                      "the mirror agt replaced, edits included", moved)))
 
-    outcome = project(included, root, previous, backup=keep_mirror, build=build)
+    outcome = project(included, root, previous, backup=keep_mirror)
     result.outcome = outcome
     selection = outcome.selection
     result.reports += [f"{label}: agt can't read its plugins now ({why})" for label, why in selection.unreadable.items()]
@@ -965,16 +928,14 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
         result.reports += [f"{plugin_id}: {line}" for line in projection.reports]
         if projection.held:
             result.reports.append(f"{plugin_id}: kept as it was ({projection.held})")
-        if projection.deferred:
-            result.deferred.append(plugin_id)
         if projection.failed:
-            result.changes.append(Written(plugin_id, "", "rebuild", projection.mirror, False, projection.failed))
+            result.changes.append(report_completed(Written(plugin_id, "", "rebuild", projection.mirror, False, projection.failed)))
             result.issues.append({"kind": "part-failed", "item": f"{KIND}/{plugin_id}", "name": plugin_id,
                                   "message": f"agt couldn't build the {plugin_id} plugin's parts for Kiro: {projection.failed}",
                                   "fix": ["agt share sync"]})
         elif projection.rebuilt:
-            result.changes.append(Written(plugin_id, "", "rebuild", projection.mirror, True,
-                                          f"{projection.source.version} from {projection.source.label}"))
+            result.changes.append(report_completed(Written(plugin_id, "", "rebuild", projection.mirror, True,
+                                          f"{projection.source.version} from {projection.source.label}")))
 
     # Which name goes where: one plugin per name, and never over a skill of yours.
     offers: dict[str, list[tuple[str, Part]]] = {}
@@ -1037,7 +998,7 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
                 continue
             if offer is not None and name == offer[1].name:
                 change = _relink(entry, offer[1], label, backups, root)
-                result.changes.append(change)
+                result.changes.append(report_completed(change))
                 if change.ok:
                     have.add(key)
                     linked.setdefault(offer[0], {}).setdefault(label, []).append(name)
@@ -1047,7 +1008,7 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
             why = out or why_not.get(key) or (f"agt links it as {offer[1].name} now" if offer is not None
                                               else "its plugin isn't projected any more")
             change = _take_away(entry, name, label, why, backups, root)
-            result.changes.append(change)
+            result.changes.append(report_completed(change))
             if change.ok:
                 removed.append(entry)
             else:
@@ -1056,7 +1017,7 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
             if key in have or kept_out(key, label):
                 continue
             change = _link(folder / part.name, part, label)
-            result.changes.append(change)
+            result.changes.append(report_completed(change))
             if change.ok:
                 made.append(change.path)
                 linked.setdefault(plugin_id, {}).setdefault(label, []).append(part.name)
@@ -1080,18 +1041,18 @@ def run(included: list[providers.Provider], run_id: str, *, root: Path | None = 
         try:
             moved = backups.move(mirror, "mirrors", market, name)
         except OSError as exc:
-            result.changes.append(Written(plugin_id, "", "remove", mirror, False,
-                                          f"couldn't move it to the backups ({exc}); the next run tries again"))
+            result.changes.append(report_completed(Written(plugin_id, "", "remove", mirror, False,
+                                          f"couldn't move it to the backups ({exc}); the next run tries again")))
             records[plugin_id] = previous[plugin_id]
             continue
-        result.changes.append(Written(plugin_id, "", "remove", mirror, True, "its plugin isn't projected any more", moved))
+        result.changes.append(report_completed(Written(plugin_id, "", "remove", mirror, True, "its plugin isn't projected any more", moved)))
     for plugin_id, projection in outcome.projections.items():
         if projection.record is not None:
             records[plugin_id] = {**projection.record, "links": _sorted_links(linked.get(plugin_id, {}))}
     kept = {"schema": STATE_SCHEMA, "plugins": records, "reports": result.reports, "issues": result.issues,
             "stopped": {key: sorted(found) for key, found in sorted(stopped.items()) if found},
             **({"waiting": sorted(waiting)} if waiting else {})}
-    if kept != saved:  # the watcher runs every minute: a run that changed nothing writes nothing
+    if kept != saved:
         fsutil.write_json(state_path(), kept)
     result.state = kept
     if made:
@@ -1158,6 +1119,24 @@ def _synced(label: str, previous: dict[str, dict[str, Any]]) -> bool:
         return True  # unknown, so the folder isn't made again
     return any(key.startswith("skills/") and label in (record.get("copies") or {})
                for key, record in current.items.items() if isinstance(record, dict))
+
+
+def _target_state(targets, included, saved, previous, result):
+    stopped = _stopped(saved)
+    waiting = _waiting(targets, included, previous, result)
+    # A link agt made that you deleted since: that skill stops going to that Kiro folder. A folder that's gone
+    # altogether stops nothing, and neither does one agt left alone last run (missing, or another CLI's folder under
+    # another name): back as a folder of its own, it gets its links again.
+    was_waiting = set(saved.get("waiting") or []) if isinstance(saved.get("waiting"), list) else set()
+    for provider in targets:
+        folder = provider.writable("skills").path
+        if provider.label in waiting or provider.label in was_waiting or not folder.is_dir():
+            continue
+        for record in previous.values():
+            for name in (record.get("links") or {}).get(provider.label) or []:
+                if not os.path.lexists(folder / str(name)):
+                    stopped.setdefault(names.identity(str(name)), set()).add(provider.label)
+    return waiting, stopped
 
 
 def _waiting(targets: list[providers.Provider], included: list[providers.Provider], previous: dict[str, dict[str, Any]],
@@ -1320,8 +1299,8 @@ def detach(included: list[providers.Provider], run_id: str, labels: set[str], *,
     aliased = {provider.label for provider in included if provider.cli == "kiro" and provider.label in labels
                and provider.writable("skills") is not None and _aliased(provider, included)}
     for label, path, _ in links(included, labels, root):
-        result.changes.append(_take_away(path, path.name, label, "it would land in another CLI's folder too", backups,
-                                         root) if label in aliased else _detach(path, label))
+        result.changes.append(report_completed(_take_away(path, path.name, label, "it would land in another CLI's folder too", backups,
+                                         root) if label in aliased else _detach(path, label)))
     if not result.failed:
         forget_label(labels)
     _manifest(backups, result)
@@ -1419,7 +1398,7 @@ def remove(included: list[providers.Provider], run_id: str, *, labels: set[str] 
     moved: list[Path] = []
     for label, path, _ in links(included, labels, root):
         change = _take_away(path, path.name, label, "plugin parts don't go there any more", backups, root)
-        result.changes.append(change)
+        result.changes.append(report_completed(change))
         if change.ok:
             moved.append(path)
     if labels is not None:
@@ -1428,24 +1407,17 @@ def remove(included: list[providers.Provider], run_id: str, *, labels: set[str] 
         if os.path.lexists(root):
             try:
                 kept = backups.move(root, "mirrors")
-                result.changes.append(Written("mirrors", "", "remove", root, True, "plugin parts don't go to Kiro any more",
-                                              kept))
+                result.changes.append(report_completed(Written("mirrors", "", "remove", root, True, "plugin parts don't go to Kiro any more",
+                                              kept)))
             except OSError as exc:
-                result.changes.append(Written("mirrors", "", "remove", root, False,
-                                              f"couldn't move them to the backups ({exc}); run it again to finish"))
+                result.changes.append(report_completed(Written("mirrors", "", "remove", root, False,
+                                              f"couldn't move them to the backups ({exc}); run it again to finish")))
         if not result.failed:
             state_path().unlink(missing_ok=True)
     if moved:
         gitexclude.update(moved, remove=True)
     _manifest(backups, result)
     return result
-
-
-def watched_files(included: list[providers.Provider]) -> list[Path]:
-    """What an install, an update or turning a plugin on or off changes: each Claude folder's plugin inventory and
-    `settings.json` (with `known_marketplaces.json`)."""
-
-    return plugins.watched_files(included)
 
 
 # What status and list show: read from the state file, never built ------------------------------
@@ -1458,6 +1430,7 @@ class View:
     records: dict[str, dict[str, Any]] = field(default_factory=dict)
     issues: list[dict[str, Any]] = field(default_factory=list)
     stopped: dict[str, set[str]] = field(default_factory=dict)
+    waiting: dict[str, str] = field(default_factory=dict)
     picks: Any = None
     problem: str | None = None
 
@@ -1473,7 +1446,8 @@ class View:
                 if not isinstance(part, dict) or "name" not in part:
                     continue
                 name = str(part["name"])
-                entry = found.setdefault(names.identity(name), {"name": name, "plugins": [], "linked": set()})
+                entry = found.setdefault(names.identity(name), {"name": name, "plugins": [], "linked": set(),
+                                                               "folder": part.get("folder")})
                 entry["plugins"].append(plugin_id)
                 entry["linked"] |= {label for label, held in linked.items() if name in held}
         return found
@@ -1549,8 +1523,66 @@ def view(included: list[providers.Provider], picks: Any = None, run_state: dict[
     found.records = {plugin_id: record for plugin_id, record in (saved.get("plugins") or {}).items()
                      if isinstance(record, dict) and _valid_id(plugin_id)}
     found.issues = [issue for issue in saved.get("issues") or [] if isinstance(issue, dict) and issue.get("item")]
-    found.stopped = _stopped(saved)
+    targets = [p for p in included if p.cli == "kiro" and p.writable("skills")]
+    current = Result("")
+    found.waiting, found.stopped = _target_state(targets, included, saved, found.records, current)
+    found.issues = [issue for issue in found.issues if (issue.get("kind"), issue["item"]) != ("part-failed", KIND)]
+    found.issues.extend(current.issues)
     return found
+
+
+def changes(shown: View, included: list[providers.Provider]) -> list[tuple[str, str]]:
+    """Known mirror builds and link changes. Never hash a plugin or walk a mirror during a check."""
+
+    targets = [p for p in included if p.cli == "kiro" and p.writable("skills")]
+    if not targets or shown.problem:
+        return []
+    root = default_root()
+    selection = select(included)
+    changed = []
+    waiting = shown.waiting
+    yours = _user_skills(included, root)
+    for plugin, source in selection.sources.items():
+        record = shown.records.get(plugin, {})
+        if record.get("source") in selection.unreadable:
+            continue
+        mirror = mirror_path(root, plugin)
+        if record.get("version") != source.version or record.get("root") != str(source.root) or not mirror.is_dir() or mirror.is_symlink():
+            changed.append(("mirror/" + plugin, source.version))
+    for plugin, record in shown.records.items():
+        if plugin in selection.sources or plugin in selection.held or record.get("source") in selection.unreadable:
+            continue
+        for target in targets:
+            if target.label in waiting:
+                continue
+            for name in (record.get("links") or {}).get(target.label, []):
+                entry = target.writable("skills").path / name
+                if exclude.plugin_part(entry, root) == plugin:
+                    changed.append((names.identity(name), target.label))
+        if os.path.lexists(mirror_path(root, plugin)) and not any(
+                label in waiting and held for label, held in (record.get("links") or {}).items()):
+            changed.append(("mirror/" + plugin, "remove"))
+    for key, part in shown.parts().items():
+        plugins = part["plugins"]
+        if not any(plugin in selection.sources for plugin in plugins):
+            continue
+        for target in targets:
+            label = target.label
+            if label in waiting:
+                continue
+            entry = target.writable("skills").path / part["name"]
+            if key in yours or len(plugins) != 1:
+                if exclude.plugin_part(entry, root):
+                    changed.append((key, label))
+                continue
+            if _kept_out(shown.picks, shown.stopped, key, label):
+                continue
+            if not os.path.lexists(entry):
+                changed.append((key, label))
+            elif part["folder"] and exclude.plugin_part(entry, root) and not _leads_to(
+                    entry, mirror_path(root, plugins[0]) / part["folder"]):
+                changed.append((key, label))
+    return changed
 
 
 def attention(shown: View) -> list[dict[str, Any]]:

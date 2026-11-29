@@ -1,4 +1,9 @@
 {
   "enabled": false,
-  "message": "agt share isn't enabled yet. `agt share enable --dry-run` shows what it would do."
+  "message": "agt share isn't enabled yet. `agt share enable --dry-run` shows what it would do.",
+  "to_sync": 0,
+  "waits": 0,
+  "grouped_attention": [],
+  "to_write": 0,
+  "repos": []
 }

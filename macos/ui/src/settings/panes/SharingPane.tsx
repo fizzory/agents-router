@@ -1,9 +1,10 @@
 // Sharing: the off banner, the sharing settings (User scope), Needs your choice,
 // the items grid (a switch per editable cell, otherwise a copy button) and the
 // file-only settings. MCP servers and Hooks switch kinds at once.
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { SHARE_MORE, SHARE_ORDER, shareResultParts } from '../../../logic/panes.js';
-import { Banner, CopyButton, Disclosure, Highlight, InlineMessage, PaneState, Switch } from '../../shared';
+import { changes, incompleteCheck, type useShareSync } from '../../shared/shareSync';
+import { Banner, Button, CopyButton, Disclosure, Highlight, InlineMessage, PaneState, Switch } from '../../shared';
 import type { ConfigRow as Row } from '../api';
 import { useSettings } from '../context';
 import { has, itemMatches, paneFor, PROVIDER_NAMES, shareRowMatches, sharingModel, type ShareItemModel, type SharingData } from '../model';
@@ -15,12 +16,40 @@ const FIXED: Record<string, string> = {
 };
 const KINDS: [string, string][] = [['agents', 'Agents'], ['skills', 'Skills'], ['mcp', 'MCP servers'], ['hooks', 'Hooks'], ['instructions', 'Instructions'], ['plugins', 'Plugins']];
 
-export function SharingPane({ data, error }: { data: SharingData | null; error?: string }) {
+export function SharingPane({ data, error, waitingTarget, sync }: { sync: ReturnType<typeof useShareSync>; data: SharingData | null; error?: string; waitingTarget?: number }) {
   const settings = useSettings();
   const { api, query } = settings;
-  if (error) return <PaneState kind="error" detail={error} onRetry={() => { settings.reload('sharing'); }} />;
+  const opened = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (waitingTarget === undefined || opened.current === waitingTarget) return;
+    const details = document.getElementById('sharing-waiting') as HTMLDetailsElement | null;
+    if (details) {
+      opened.current = waitingTarget;
+      details.open = true;
+      details.querySelector('summary')?.focus();
+    }
+  }, [waitingTarget, data]);
+  if (error && !data) return <PaneState kind="error" detail={error} onRetry={() => { settings.reload('sharing'); }} />;
   if (!data) return <PaneState kind="loading" />;
   const model = sharingModel(data);
+  let counts = model.toSync ? `${changes(model.toSync)} to sync` : 'No changes to sync';
+  if (data.status.check_complete === false) {
+    counts = incompleteCheck(data.status.last_checked_at == null ? null : model.toSync, data.status.waits ?? null);
+  } else if (data.status.waits) {
+    counts = model.toSync ? `${counts}, ${data.status.waits} waiting` : `${data.status.waits} waiting`;
+  }
+  const header = model.enabled && <div className="share-sync-header">
+    <div>{sync.result || (sync.busy ? '' : counts)}
+      {sync.status.phase === 'background' && <div>{counts}</div>}
+      {'reason' in sync.status && sync.status.reason && <div className="share-sync-reason">{sync.status.reason}</div>}
+    </div>
+    <Button busy={sync.busy} onClick={sync.start}>{sync.label}</Button>
+  </div>;
+  if (error) return <div className="sharing">
+    {header}
+    <Banner tone="error" message="Couldn't refresh Sharing." detail={error}
+      action={{ label: 'Reload Sharing', onClick: () => { settings.reload('sharing'); } }} />
+  </div>;
   const searching = query.trim() !== '';
   const rows = data.config.settings.filter((row) => paneFor(row) === 'sharing');
   const visible = (row: Row) => !searching || shareRowMatches(row, query);
@@ -39,7 +68,6 @@ export function SharingPane({ data, error }: { data: SharingData | null; error?:
     const result = settings.messages.get(`${setting.key}:result`);
     return (
       <Fragment key={setting.key}>
-        {setting.key === 'share.watcher' ? <hr className="pane-divider" /> : null}
         {kinds ? <KindRow setting={setting} data={data} enabled={model.enabled} /> : (
           <ConfigRow row={setting} document={data.config} level="user" workspace={null}
             blockedReason={model.enabled || setting.kind === 'fixed' ? undefined : 'Sharing is off.'}
@@ -54,13 +82,14 @@ export function SharingPane({ data, error }: { data: SharingData | null; error?:
   return (
     <div className={model.enabled ? 'sharing' : 'sharing is-off'}>
       {model.state ? <Banner message={model.state} action={<CopyButton value={model.command} label="Copy enable command" copy={api.copyText} onError={settings.report} />} /> : null}
+      {header}
       <div className="sharing-settings">
         {main.map(row)}
         {other.map(row)}
         {more.length ? <Disclosure storeKey="sharing:more" summary={`More options (${more.length})`} forceOpen={searching}>{more.map(row)}</Disclosure> : null}
       </div>
       {waiting.length ? (
-        <Disclosure storeKey="sharing:waiting" summary={`Needs your choice (${waiting.length})`} defaultOpen className="waiting">
+        <Disclosure id="sharing-waiting" storeKey="sharing:waiting" summary={`Needs your choice (${waiting.length})`} defaultOpen className="waiting">
           {waiting.map((item, index) => (
             <div key={`${item.item ?? ''}:${index}`} className="waiting-row">
               <span className="waiting-message"><Highlight text={item.message} query={query} /></span>

@@ -899,6 +899,7 @@ def write_statusline_choice(enabled: bool) -> None:
         synclog.notice_file(path, "user", None)
         settings_write.backup(path, "user")
         written = levels.set_line(text, "usage", "statusline", "true" if enabled else "false", path)
+        written = levels.for_save(path, written)
         levels.write(path, written)
         synclog.saved(path)
         synclog.append({"type": "setting", "file": str(path), "level": "user", "key": "usage.statusline",

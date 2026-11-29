@@ -578,7 +578,7 @@ The alternative names depend on which other installed runtimes have room. `agt a
 
 The `[share]` tables of your user file hold `agt share`'s answers: what shares, between which folders, and your picks per item. See [Sharing agents and skills](share.md#settings). `agt share settings` lists them with the command that changes each.
 
-These keys take effect at once; the switches set what runs sharing without you (see [Staying in sync without you](share.md#staying-in-sync-without-you)):
+These settings control what the next sync shares and which sessions check for changes. [When to run `agt share sync`](share.md#when-to-run-agt-share-sync)
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -588,9 +588,6 @@ These keys take effect at once; the switches set what runs sharing without you (
 | `share.hooks` | `false` | List your hooks for sharing; each copy runs only after you approve it for that CLI. See [Sharing hooks](share.md#sharing-hooks) |
 | `share.plugins` | `false` | Install your plugins in your other Claude Code and Codex folders, where they fit. It changes with `agt share kinds add plugins` (which shows what it would install first) and `kinds remove plugins`. See [Sharing plugins](share.md#sharing-plugins) |
 | `share.plugin_parts` | `false` | Link the skills and commands of your Claude Code plugins into Kiro, which installs no plugins. It changes with `agt share kinds add plugin-parts` and `kinds remove plugin-parts`. See [Sharing plugin parts](share.md#sharing-plugin-parts) |
-| `share.watcher` | `true` | The background watcher (macOS): a sync every minute and when a shared folder changes |
-| `share.push_on_save` | `true` | Claude Code's save entry: a save inside a shared folder spreads within seconds |
-| `share.notify` | `true` | macOS notifications for conflicts and other urgent items, at most once an hour |
 | `share.codex_session` | `false` | agt's session-start entry in Codex's `hooks.json` (Codex asks you to trust it in `/hooks`) |
 
 ## Files
@@ -606,9 +603,10 @@ Your settings are in the files under [Settings files](#settings-files), not here
 | `state/<runtime>-usage.json` | Last known usage, cooldowns and last use per account |
 | `state/leases/` | Lock files for per-account job slots |
 | `cache/claude/<account>/` | Generated `settings.json` overlay and MCP config passed to workers |
-| `state/share/` | `agt share`'s `state.json` (each item at the last sync), `attention.json` (what waits for you), `events.jsonl`, `backups/<run>/` with each run's `manifest.json`, `backups/hooks/` (each `settings.json` or `hooks.json` before agt changed its entries), `heartbeat.json` (the watcher's last run), `launchd.log`, and `signature.json` (what the folders looked like at the last background sync) |
+| `state/share/` | `agt share`'s `state.json` (each item at the last sync), `attention.json` (what waits for you), `events.jsonl`, `backups/<run>/` with each run's `manifest.json`, `backups/hooks/` (each `settings.json` or `hooks.json` before agt changed its entries) |
 | `state/share/projects.json`, `state/share/projects/<repo>/` | The repos that share their own agents and skills, and each one's state and backups |
-| `bin/agt-run` | The launcher the watcher and the hook entries call: it records the Python and install agt runs from |
+| `cache/share/pending.json` | Counts and check time for each scope. The badge and app read this file. |
+| `bin/agt-run` | The launcher the session and shared hook entries call: it records the Python and install agt runs from |
 | `state/log/` | The log, one file per month, and `seen.json` (what agt last saw of each settings file) |
 | `state/backups/settings/` | A settings file as it was before each `agt config set` or `unset` |
 

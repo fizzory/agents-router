@@ -8,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import helpers  # isolates the test process from user settings
 from test_share_items import ItemBase
 from test_share_sync import age
 
@@ -69,8 +70,8 @@ class InstructionTests(ItemBase):
         out = self.share("adopt", "codex", "claude")
         self.assertTrue(out.startswith("agt share adopt  ✓ added a shared section to 2 instruction files\n\n"
                                        "  ~ claude   ~/.claude/CLAUDE.md\n  ~ codex    ~/.codex/AGENTS.md\n\n"
-                                       "  The sections are empty: write your shared instructions in any one of them, "
-                                       "and the others get them.\n"), out)
+                                       "  Write your shared instructions in one section, "
+                                       "then run `agt share sync` to update the others.\n"), out)
 
     def test_adopted_blocks_share_and_the_rest_of_each_file_stays(self):
         self.write("claude", "# My Claude notes\n@~/extra.md\n\n" + block("Answer briefly.\nUse tabs."))
@@ -165,17 +166,15 @@ class InstructionTests(ItemBase):
         self.assertTrue(out.endswith("\n  1 more thing will wait for you once you apply this plan: "
                                      "`agt share status` lists it then.\n"), out[-300:])
 
-    def test_the_watcher_sees_an_instructions_edit(self):
+    def test_status_counts_an_instructions_edit_once(self):
         from agents_router.share import watch
 
         self.write("claude", block("One."))
         self.write("codex", block("One."))
         self.enable("--instructions", "block")
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            watch.run_once()
-            watch.run_once()
         self.write("claude", block("Two."))
-        self.assertNotEqual(watch.background_sync("watcher")[0], "nothing moved")
+        self.assertEqual(json.loads(self.share("status", "--json"))["to_sync"], 1)
+        self.share("sync")
         self.assertIn("Two.", self.read("codex"))
 
 

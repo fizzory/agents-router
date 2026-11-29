@@ -512,7 +512,7 @@ def plan_change(edit: Edit, user: Path, workspace: levels.Workspace | None, foun
             if not own_after[name]:
                 del own_after[name]
         names = [name for name in dict.fromkeys([*own_before, *own_after]) if own_before.get(name) != own_after.get(name)]
-    new_text = _render(old_text, own_after, names) if names else old_text
+    new_text = levels.for_save(location, _render(old_text, own_after, names)) if names else old_text
     change = Change(level, location, old_text, new_text, names, own_before, own_after,
                     _merge([lower, own_before]), _merge([lower, own_after]), full_before,
                     _merge([lower, own_after, *(_raw(layer) for layer in higher)]), higher, summary)

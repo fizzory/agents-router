@@ -293,7 +293,8 @@ class UpdateTests(SetupBase):
         """The agt a reinstall hands over to, run here with the test's fakes: a real child would miss its patches."""
 
         def run(argv, **kwargs):
-            if argv == reinstall or argv[:2] == [sys.executable, str(helpers.FAKE_HOST)]:
+            if argv == reinstall or argv[:2] in ([sys.executable, str(helpers.FAKE_HOST)],
+                                                  [sys.executable, str(helpers.FAKE_LAUNCHD)]):
                 return real_run(argv, **kwargs)  # the reinstall's stand-in, or a fake host
             self.assertEqual(argv[:4], [sys.executable, "-P", "-m", "agents_router"])  # anything else fails here, unrun
             self.handed_over.append((argv, kwargs["env"][setup.REINSTALLED_ENV]))
@@ -1217,8 +1218,6 @@ class SandboxGuardTests(unittest.TestCase):
             for key in ("AGT_LAUNCHCTL", "AGT_OSASCRIPT"):
                 os.environ.pop(key, None)  # as in a worker, whose environment agt cleans
             self.assertIsNone(triggers._launchctl_command())
-            self.assertIsNone(triggers._notifier())
-            self.assertIn("sandbox", triggers.watcher_supported() or "")
 
 
 class PluginSourceTests(SetupBase):

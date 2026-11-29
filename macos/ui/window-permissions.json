@@ -1,8 +1,8 @@
 {
   "popover": [
-    "allow-get-snapshot", "allow-get-account-checks",
+    "allow-get-snapshot", "allow-get-account-checks", "allow-get-share-sync-status", "allow-share-sync",
     "allow-refresh-usage",
-    "allow-hide-popover",
+    "allow-hide-popover", "allow-get-share-pending",
     "allow-show-popover-menu",
     "allow-set-popover-height",
     "allow-open-settings",
@@ -18,7 +18,7 @@
     "core:event:allow-unlisten"
   ],
   "settings": [
-    "allow-get-snapshot", "allow-get-account-checks",
+    "allow-get-snapshot", "allow-get-account-checks", "allow-get-share-sync-status", "allow-share-sync",
     "allow-get-settings-target",
     "allow-settings-visible",
     "allow-show-setting-menu",

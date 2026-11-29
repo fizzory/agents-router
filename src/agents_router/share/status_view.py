@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from agents_router import ui
 from agents_router.hosts import HOST_LABELS
-from agents_router.share import attention, triggers, watch
+from agents_router.share import attention
 from agents_router.share import plan as planner
 from agents_router.share.providers import _short as short
 
@@ -31,7 +31,6 @@ FIXES = {
     "part-conflict": ["Leave it out"],
     "part-failed": ["Try again now"],
 }
-WATCHER_FIX = {"restart": "Restart it", "install": "Install it", "repair": "Repair it"}
 NOUNS = {"agents": "agent", "skills": "skill", "mcp": "MCP server", "hooks": "hook", "plugins": "plugin",
          "plugin-parts": "plugin skill"}
 REPO_FLAG = ("agt share pick ", "agt share resolve ", "agt share rm ", "agt share mv ", "agt share undo ")
@@ -196,38 +195,29 @@ def kind_notes(plan: planner.Plan) -> list[str]:
     return notes + (plan.hooks.refused if plan.hooks is not None else [])
 
 
-def _watcher_rows(saved: Any, health: dict[str, Any], problems: list[tuple[str, str]]) -> list[list[ui.Line]]:
-    if not saved.watcher:
-        row: ui.Line = "off (share.watcher = false); sessions and saves still catch up"
-    elif triggers.watcher_supported():
-        row = ui.muted(f"none: {triggers.watcher_supported()}")
-    elif not health["installed"]:
-        row = ui.error("not installed")
-    elif health["stopped"]:
-        row = ui.error(f"stopped, its last run was {watch._ago(health['last_run_seconds'])}"
-                       if health["last_run_seconds"] is not None else "stopped before its first run")
-    elif any(sentence.startswith("launchd") for _, sentence in problems):
-        row = ui.warn("on, but launchd doesn't list it")
-    else:
-        row = f"on, last run {watch._ago(health['last_run_seconds'])}: {health['last_result']}" \
-            if health["last_run_seconds"] is not None else "on, no run yet"
-    rows = [[ui.muted("Watcher"), row]]
-    if health["launcher_problem"]:
-        rows.append([ui.muted("Launcher"), ui.warn(health["launcher_problem"])])
-    return rows
-
-
 def _repo_name(entry: dict[str, Any]) -> str:
     return str(entry["root"]).rstrip("/").rpartition("/")[2]
+
+
+def last_completed_check(counts: dict[str, Any]) -> str:
+    if counts.get("last_checked_at") is None:
+        return "no completed check yet"
+    return f"last completed check: {counts['to_sync']} to sync"
 
 
 def _repo_rows(repos: list[dict[str, Any]]) -> list[list[ui.Line]]:
     rows = []
     for index, entry in enumerate(repos):
-        if entry.get("busy"):
-            text: ui.Line = ui.muted(f"left alone while git is in the middle of a {entry['busy']}")
+        if entry.get("check_complete") is False:
+            text = last_completed_check(entry)
+            if entry.get("waits"):
+                text += f", {_plural(entry['waits'], 'wait', 'waits')}"
+            if reason := entry.get("skipped"):
+                text += f". Check incomplete. {reason[0].upper()}{reason[1:].rstrip('.')}."
+            else:
+                text += " (check incomplete after a recent edit)"
         else:
-            text = f"{entry['in_sync']} in sync" + (f", {entry['to_write']} to write" if entry.get("to_write") else "")
+            text = f"{entry['in_sync']} in sync" + (f", {entry['to_sync']} to sync" if entry.get("to_sync") else "")
         rows.append([ui.muted("" if index else "Repos"), [_repo_name(entry), "  ", text]])
     return rows
 
@@ -312,18 +302,11 @@ def _commands(entry: dict[str, Any], repo: dict[str, Any] | None) -> list[tuple[
     labels = FIXES.get(entry["kind"], [])
     found = []
     for index, command in enumerate(attention.commands(entry)):
-        if repo is not None:  # the folders a bare command acts on are yours; name the repo's
+        if repo is not None and not command.startswith("cd "):
             root = short(Path(repo["root"]))
             command = f"{command} --repo {root}" if command.startswith(REPO_FLAG) else f"cd {root} && {command}"
         found.append((labels[index] if index < len(labels) else "Run", command))
     return found
-
-
-def _watcher_wait(problems: list[tuple[str, str]]) -> dict[str, Any]:
-    """Every problem with the background side is one wait, fixed by one `agt doctor --fix`."""
-
-    label = WATCHER_FIX[problems[0][0]] if len(problems) == 1 else WATCHER_FIX["repair"]
-    return {"kind": "watcher", "reasons": [sentence for _, sentence in problems], "label": label}
 
 
 def diff_lines(diff: list[str]) -> list[ui.Line]:
@@ -339,10 +322,6 @@ def wait_lines(waits: list[tuple[dict[str, Any], dict[str, Any] | None]], plan: 
 
     shown = []
     for entry, repo in waits:
-        if entry["kind"] == "watcher":
-            shown.append((ui.Span("error-mark", "✗"), [ui.bold("background watcher")], entry["reasons"],
-                          [(entry["label"], "agt doctor --fix")], entry))
-            continue
         mark = ui.Span("error-mark", "✗") if entry["kind"] in ("unreadable", "failing") else ui.Span("warn-mark", "!")
         title = _title(entry, plan) + ([f" (repo {_repo_name(repo)})"] if repo is not None else [])
         shown.append((mark, title, _reasons(entry, plan), _commands(entry, repo), entry))
@@ -353,7 +332,7 @@ def wait_lines(waits: list[tuple[dict[str, Any], dict[str, Any] | None]], plan: 
         lines.append(["  ", mark, " ", *title])
         lines += [["    ", *(reason if isinstance(reason, list) else [reason])] for reason in reasons]
         lines += [["    ", ui.muted(label), " " * (column - len(label)), ui.cmd(command)] for label, command in commands]
-        if diff is not None and entry["kind"] != "watcher":
+        if diff is not None:
             lines += diff_lines(diff(entry))
     return lines
 
@@ -381,27 +360,35 @@ def notes_lines(plan: planner.Plan, needs: list[dict[str, Any]], fresh: list[pla
 # The screen ------------------------------------------------------------------------------------
 
 
-def lines(plan: planner.Plan, saved: Any, *, in_sync: int, needs: list[dict[str, Any]], health: dict[str, Any],
+def lines(plan: planner.Plan, *, in_sync: int, summary: attention.Summary, counts: dict, grouped: list[dict],
           fresh: list[planner.Item], repos: list[dict[str, Any]],
+          verbose: bool = False,
           diff: Callable[[dict[str, Any]], list[str]] | None = None) -> list[ui.Line]:
     """`needs` is the attention list as this plan sees it; `fresh`, the items saved less than 3 s ago."""
 
-    problems = watch.watcher_problems(saved, health)
+    needs = summary.entries
     rows: list[list[ui.Line]] = [[ui.muted("Folders"), ", ".join(provider.label for provider in plan.included)],
                                  [ui.muted("Shared"), _shared_row(plan, in_sync)], *kind_rows(plan)]
-    rows += _watcher_rows(saved, health, problems) + _repo_rows(repos)
-    waits: list[tuple[dict[str, Any], dict[str, Any] | None]] = [
-        (entry, None) for entry in attention.grouped(needs) if entry["kind"] != "watcher"]
-    waits += [(_watcher_wait(problems), None)] if problems else []
-    waits += [(entry, repo) for repo in repos for entry in attention.grouped(repo.get("attention", []))]
-    writes = len(plan.changes) + sum(len(shared.writes) for shared in (plan.instructions, plan.mcp, plan.plugins)
-                                     if shared is not None) + sum(repo.get("to_write") or 0 for repo in repos)
-    if waits:
-        headline: ui.Piece = ui.warn(f"{_plural(len(waits), 'thing waits', 'things wait')} for you")
-    elif writes:
-        headline = f"{_plural(writes, 'change', 'changes')} to write"
-    else:
-        headline = ui.ok("all in sync")
+    rows += [[ui.muted("Sync"), "manual"], *_repo_rows(repos)]
+    waits = [(entry, None) for entry in grouped]
+    waits += [(entry, repo) for repo in repos for entry in repo.get("grouped_attention", [])]
+    parts = []
+    to_sync = counts["to_sync"]
+    if to_sync or (not counts["check_complete"] and counts["last_checked_at"] is not None):
+        parts.append(f"{_plural(to_sync, 'change', 'changes')} to sync")
+    if counts["waits"]:
+        if not counts["check_complete"] and counts["last_checked_at"] is None:
+            parts.append(f"{counts['waits']} waiting")
+        else:
+            parts.append(f"{_plural(counts['waits'], 'thing waits', 'things wait')} for you")
+    headline = ", ".join(parts) if parts else ("checked folders in sync" if any(r.get("busy") for r in repos) else "all in sync")
+    if not counts["check_complete"]:
+        known = ", ".join(parts)
+        headline = "check incomplete" if any(r.get("skipped") for r in repos) else "check incomplete after a recent edit"
+        if counts["last_checked_at"] is not None:
+            headline += f". Last completed counts: {known}"
+        else:
+            headline += ". Some counts are unknown" + (f". Last known counts: {known}" if known else "")
     found: list[ui.Line] = [[ui.bold("agt share"), "  on, ", headline], "", *ui.columns(rows, gap=3)]
     if waits:
         found += ["", *wait_lines(waits, plan, diff)]
@@ -410,11 +397,12 @@ def lines(plan: planner.Plan, saved: Any, *, in_sync: int, needs: list[dict[str,
         pointers.append([ui.muted("Approve one with "), ui.code("agt share pick hooks/<name> --in <cli>"), ui.muted(".")])
     if plan.plugins is not None and any(entry.held or entry.stays for entry in plan.plugins.entries):
         pointers.append([ui.code("agt share plugins"), ui.muted(" says why the others stay where they are.")])
-    if writes:
-        running = saved.watcher and health["installed"] and not health["stopped"] and not triggers.watcher_supported() \
-            and not problems
-        pointers.append([ui.code("agt share sync"), " writes the changes"
-                         + (" now; the watcher does it within a minute." if running else ".")])
     found += ["", *pointers] if pointers else []
     notes = notes_lines(plan, needs, fresh, plan.hooks.refused if plan.hooks is not None else [])
-    return found + (["", *notes] if notes else [])
+    if verbose and plan.excluded:
+        found += ["", *planner.not_shared_lines(plan.excluded)]
+    if notes:
+        found += ["", *notes]
+    if to_sync:
+        found += ["", ["Run ", ui.code("agt share sync"), " to write the changes."]]
+    return found

@@ -71,7 +71,6 @@ What the sandbox keeps apart:
 - The sandbox's `PATH` holds its own `agt` and links to the real `claude`, `codex` and `agy`.
 - `AGT_PLUGIN_SOURCE` points `agt setup` at this clone instead of GitHub.
 - `launchctl` and `osascript` are `tests/fake_launchd.py`; agt also refuses the real ones while `HOME` is borrowed.
-- The background watcher is off.
 
 The sandbox uses only named profiles (`.claude-a`, `.claude-b`). Claude Code keeps logins in the macOS keychain, and with the sandbox's `HOME` macOS finds no login keychain at all, so a login fails with "Couldn't save your login". `create` therefore makes the sandbox its own keychain, `home/Library/Keychains/agt-sandbox.keychain-db` (password `agt-sandbox`), and `env.sh` unlocks it. Sandbox logins live there and never reach the real keychain.
 - The sandbox's `bin/claude` is a wrapper that runs only with a `CLAUDE_CONFIG_DIR` inside the sandbox, for every caller, workers included, so nothing reaches a real profile folder.
@@ -92,7 +91,7 @@ The sandbox uses only named profiles (`.claude-a`, `.claude-b`). Claude Code kee
 | `src/agents_router/settings_write.py` | What `agt config set` and `agt roles config` share: who asks, backup, lock |
 | `src/agents_router/levels.py` | The settings files: `~/.agt/settings.toml`, `<workspace>/.agt/settings.toml` and `settings.local.toml`, and finding the workspace |
 | `src/agents_router/config_cli.py`, `synclog.py` | `agt config show/set/unset`, and agt's log with `agt log` |
-| `src/agents_router/share/` | `agt share`: keeping agents and skills the same across the CLIs. `triggers.py` sets up what runs it without you (the launcher, the macOS LaunchAgent, agt's hook entries), and `watch.py` is what they run, `instructions.py` shares the instruction files, `scope.py` a repo's own folders, `mcp.py` the user MCP servers (Claude's only through `claude mcp`, never by editing `.claude.json`), `plugins.py` the plugins another CLI could install (only `agt share plugins apply` installs them), and `hooks.py` the hooks you approve per CLI, which `hook_run.py` runs and translates (standard library only: the launcher runs it with `python -I`) |
+| `src/agents_router/share/` | `agt share`: keeping agents and skills the same across the CLIs. `triggers.py` maintains the launcher and session entries. `watch.py` checks for changes at session and MCP startup, `instructions.py` shares the instruction files, `scope.py` a repo's own folders, `mcp.py` the user MCP servers (Claude's only through `claude mcp`, never by editing `.claude.json`), `plugins.py` the plugins another CLI could install (only `agt share plugins apply` installs them), and `hooks.py` the hooks you approve per CLI, which `hook_run.py` runs and translates (standard library only: the launcher runs it with `python -I`) |
 | `src/agents_router/sync.py`, `fsutil.py` | Linking the shared setup into account folders |
 | `src/agents_router/mcp_server.py`, `tools.py`, `messages.py`, `hooks.py` | MCP server, tools, parent messages, Claude Code hooks |
 | `src/agents_router/runtimes/` | Claude Code, Codex, Antigravity and Kiro adapters (Kiro's is built from its docs and `tests/fake_kiro.py`; never run `kiro-cli login`, `logout` or `chat` in tests) |

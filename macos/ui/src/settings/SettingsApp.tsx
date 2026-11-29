@@ -3,6 +3,7 @@ import type { AccountCheck } from '../shared/types';
 // pane only, and one sheet host. Every write goes through one busy guard;
 // config writes and role edits join the serialized session history.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useShareSync, type ShareCounts } from '../shared/shareSync';
 import { SettingsHistory } from '../../logic/settings-history.js';
 import { isTextField } from '../../logic/settings.js';
 import {
@@ -44,7 +45,7 @@ const STALE = 'Changed elsewhere. Showing the current value.';
 const SCOPE_PANES: PaneId[] = ['general', 'roles', ...PROVIDER_PANES];
 /** How long refresh events are collected into one batch. Tests advance a fake timer by it. */
 export const SETTINGS_REFRESH_DELAY_MS = 50;
-type ShareStatusResult = { value: unknown } | { error: unknown };
+type ShareStatusResult = { value: SharingData['status'] } | { error: unknown };
 /** The read slot of a data pane, and the key a dropped pass marks dirty. */
 const paneKey = (target: PaneId, workspace: string | null) => (target === 'roles' ? `roles:${workspace ?? ''}` : target);
 
@@ -71,6 +72,7 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
   const [messages, setMessages] = useState(() => new Map<string, RowMessage>());
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [flash, setFlash] = useState<FlashTarget | null>(null);
+  const [waitingTarget, setWaitingTarget] = useState<number>();
   const [attention, setAttention] = useState(false);
   const [login, setLogin] = useState<LoginItem>({ value: null, readable: true, busy: false });
   const [testRows, setTestRows] = useState<TestRow[]>([]);
@@ -81,6 +83,13 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
   const flashSerial = useRef(0);
   const reads = useMemo(() => new SettingsReads(() => api.settingsVisible(), () => !!busy.current), [api]);
   const shareStatus = useRef<ShareStatusResult | null>(null);
+  const applySyncCounts = useCallback((counts: ShareCounts) => {
+    setAttention((counts.waits ?? 0) > 0);
+    setData((previous) => previous.sharing ? { ...previous, sharing: {
+      ...previous.sharing, status: { ...previous.sharing.status, ...counts },
+    } } : previous);
+  }, []);
+  const sync = useShareSync(api, applySyncCounts);
   const [userConfigError, setUserConfigError] = useState<string | null>(null);
   const lastResult = useRef(new Map<string, unknown>());
   const preloaded = useRef(false);
@@ -118,15 +127,14 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
 
   // The badge and the Sharing pane share one status read and its result. Two
   // at once would have the app answer the older one "A newer read is running".
-  const loadShareStatus = useCallback((options: ReadOptions = {}) => reads.request('share-status', async () => {
+  const loadShareStatus = useCallback((options: ReadOptions = {}) => reads.request('share-status', async (pass) => {
     try {
-      const value = await api.shareStatus();
+      const value = await api.shareStatus(!!pass.recordCheck) as SharingData['status'];
       shareStatus.current = { value };
-      setAttention(!!(value as { attention?: unknown[] } | null)?.attention?.length);
+      setAttention(!!value.waits);
       setData((previous) => (previous.sharing ? { ...previous, sharing: { ...previous.sharing, status: value } } : previous));
     } catch (error) { shareStatus.current = { error }; /* The badge keeps its dot; Sharing shows Retry. */ }
   }, options), [api, reads]);
-  const badge = useCallback(() => loadShareStatus({ automatic: true }), [loadShareStatus]);
 
   const loadPane = useCallback(async (target: PaneId, options: PaneReadOptions = {}): Promise<void> => {
     const { workspace = latest.current.scope.workspace, configRequested } = options;
@@ -137,7 +145,7 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
     const present = target === 'roles' ? current.roles.has(workspace) : !!current[target as 'accounts' | 'sharing' | 'activity'];
     if (!force && present) return;
     const config = target === 'sharing' && !configRequested ? loadConfig(null, options) : undefined;
-    await Promise.all([config, reads.request(key, async () => {
+    await Promise.all([config, reads.request(key, async (pass) => {
       setPaneErrors((errors) => ({ ...errors, [target]: undefined }));
       try {
         if (target === 'roles') {
@@ -147,7 +155,7 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
           const value = await api.accountsList();
           setData((previous) => ({ ...previous, accounts: value }));
         } else if (target === 'sharing') {
-          const [listing] = await Promise.all([api.shareList(), loadShareStatus()]);
+          const [listing] = await Promise.all([api.shareList(), loadShareStatus({ recordCheck: pass.recordCheck, automatic: pass.automatic })]);
           // Settings closed before a status pass behind another could start: reload when next shown.
           if (reads.dirty.has('share-status')) reads.dirty.add('sharing');
           const result = shareStatus.current;
@@ -182,6 +190,7 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
     if (!target.preserveSearch) setQuery('');
     const key = target.key ?? (target.runtime && target.account ? `${target.runtime}:${target.account}` : null);
     setFlash(key ? { key, serial: ++flashSerial.current } : null);
+    setWaitingTarget(target.waiting ? ++flashSerial.current : undefined);
     if (target.account === '') setAddAccount(true);
     return { next, workspace: nextScope.workspace };
   }, [tooltip]);
@@ -289,6 +298,7 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
 
   const selectPane = useCallback((next: PaneId) => {
     tooltip.hide();
+    setWaitingTarget(undefined);
     latest.current = { ...latest.current, pane: next };
     setPane(next);
     loadPane(next).catch(report);
@@ -311,8 +321,8 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
     const { pane: current, scope: { workspace }, data: cached } = latest.current;
     const open = kinds.has('open'), config = kinds.has('config'), focus = kinds.has('focus'), timer = kinds.has('timer');
     const readConfig = open || config || focus || timer;
-    // No event says a share.* setting changed, so a settings change and the timer reread Sharing too.
-    const sharing = open || config || timer || kinds.has('share');
+    const recordCheck = kinds.has('restore');
+    const sharing = open || recordCheck || config || kinds.has('share');
     const activity = open || kinds.has('activity');
     const accounts = open || config || focus;
     // Sharing shows the User file whatever workspace is selected.
@@ -340,9 +350,12 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
       // The config reads above are the only ones a refresh makes: with
       // readConfig they cover the User file Sharing shows. A share event alone
       // doesn't change that file (config events do), so it rereads none.
-      loadPane(current, { force: true, automatic: true, workspace, configRequested: true }).catch(report);
+      loadPane(current, { force: true, automatic: true, recordCheck, workspace, configRequested: true }).catch(report);
     }
-    if (sharing && current !== 'sharing') badge().catch(report);
+    if (sharing && current !== 'sharing') loadShareStatus({ automatic: true, recordCheck }).catch(report);
+    if (open || focus || kinds.has('restore')) {
+      reads.request('sync-status', sync.reconcile, { automatic: true }).catch(report);
+    }
   };
   const events = useRef({ edit, moveTo, refresh, showHistory, onStatus });
   events.current = { edit, moveTo, refresh, showHistory, onStatus };
@@ -389,7 +402,7 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
       if (disposed || (target.open_id !== undefined && opened === target.open_id)) return;
       opened = target.open_id;
       events.current.moveTo(target);
-      schedule(['open']);
+      schedule(target.became_visible ? ['open', 'restore'] : ['open']);
     };
     step(async () => {
       await Promise.all([
@@ -497,7 +510,7 @@ function Settings({ api, now = () => Date.now(), timeZone }: SettingsAppProps) {
   let body;
   if (pane === 'roles') body = <RolesPane document={data.roles.get(scope.workspace) ?? null} error={paneErrors.roles} config={config} />;
   else if (pane === 'accounts') body = <AccountsPane models={accounts} loaded={!!data.accounts} error={paneErrors.accounts} animate={freshUsage} />;
-  else if (pane === 'sharing') body = <SharingPane data={sharing} error={paneErrors.sharing ?? userConfigError ?? undefined} />;
+  else if (pane === 'sharing') body = <SharingPane sync={sync} waitingTarget={waitingTarget} data={sharing} error={paneErrors.sharing ?? userConfigError ?? undefined} />;
   else if (pane === 'activity') body = <ActivityPane data={data.activity ?? null} error={paneErrors.activity} config={config} />;
   else if (pane === 'general') {
     body = <GeneralPane config={config} configError={configError} snapshot={snapshot} install={install} installError={installError}

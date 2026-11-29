@@ -1,0 +1,17 @@
+{
+  "run": "fixture-incomplete",
+  "written": [],
+  "failed": [],
+  "conflicts": [],
+  "waiting": [],
+  "notes": [],
+  "replayed": [],
+  "settings": null,
+  "backups": null,
+  "git_exclude": [],
+  "git_exclude_kept": [],
+  "to_sync": null,
+  "waits": null,
+  "check_complete": false,
+  "last_checked_at": null
+}

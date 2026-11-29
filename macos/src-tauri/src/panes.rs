@@ -352,8 +352,16 @@ impl SettingsCore {
         }
         Ok(result)
     }
-    pub async fn share_status(&self) -> Result<CommandOutcome, ClientError> {
-        self.pane_read(self.user_request(CommandKind::ShareStatus)?)
+    pub async fn share_status(&self, record_check: bool) -> Result<CommandOutcome, ClientError> {
+        let mut request = self.user_request(CommandKind::ShareStatus)?;
+        if record_check {
+            request.arguments.push("--record-check".into());
+        }
+        self.pane_read(request).await
+    }
+    pub async fn share_sync(&self) -> Result<CommandOutcome, ClientError> {
+        self.client
+            .mutate(self.user_request(CommandKind::ShareSync)?)
             .await
     }
     pub(crate) fn share_kind_request(
@@ -532,6 +540,7 @@ mod tests {
             "roles-config",
             "share-list",
             "share-status",
+            "share-sync-backed",
             "share-kinds-add",
             "share-pick-in",
             "share-undo",
@@ -549,7 +558,7 @@ mod tests {
         }
         let launcher = scratch.0.join("fake agt");
         let quote = crate::terminal::posix_quote;
-        fs::write(&launcher, format!("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > {calls}\npwd > {cwd}\ncase \"$1 $2\" in\n'roles show') name=roles-show-panes;;\n'roles config') name=roles-config;;\n'accounts list') name=accounts-list-locked;;\n'accounts check') name=accounts-check;;\n'accounts add') name=accounts-add-check;;\n'accounts enable'|'accounts disable') name=accounts-enable;;\n'share list') name=share-list;;\n'share status') name=share-status;;\n'share kinds') name=share-kinds-add;;\n'share pick') name=share-pick-in;;\n'share undo') name=share-undo;;\n'config revert') name=config-revert;;\n'config set') name=config-set;;\n*) name=activity-log;;\nesac\n/bin/cat {folder}/\"$name\".json\n",
+        fs::write(&launcher, format!("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > {calls}\npwd > {cwd}\ncase \"$1 $2\" in\n'roles show') name=roles-show-panes;;\n'roles config') name=roles-config;;\n'accounts list') name=accounts-list-locked;;\n'accounts check') name=accounts-check;;\n'accounts add') name=accounts-add-check;;\n'accounts enable'|'accounts disable') name=accounts-enable;;\n'share list') name=share-list;;\n'share sync') name=share-sync-backed;;\n'share status') name=share-status;;\n'share kinds') name=share-kinds-add;;\n'share pick') name=share-pick-in;;\n'share undo') name=share-undo;;\n'config revert') name=config-revert;;\n'config set') name=config-set;;\n*) name=activity-log;;\nesac\n/bin/cat {folder}/\"$name\".json\n",
             calls=quote(scratch.0.join("arguments").to_str().unwrap()),
             cwd=quote(scratch.0.join("cwd").to_str().unwrap()), folder=quote(folder.to_str().unwrap()))).unwrap();
         fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
@@ -812,7 +821,7 @@ mod tests {
         let scratch = Scratch::new("share-argv");
         let core = core(&scratch);
         core.write(
-            "share.notify".into(),
+            "share.codex_session".into(),
             Some("false".into()),
             Level::User,
             None,
@@ -826,7 +835,7 @@ mod tests {
             &[
                 "config",
                 "set",
-                "share.notify",
+                "share.codex_session",
                 "false",
                 "--user",
                 "--if-unchanged",
@@ -855,8 +864,15 @@ mod tests {
         assert!(core.share_kind("plugins".into(), true).await.is_err());
         core.share_list().await.unwrap();
         arguments(&scratch, &["share", "list", "--json"]);
-        core.share_status().await.unwrap();
+        core.share_status(false).await.unwrap();
         arguments(&scratch, &["share", "status", "--user-only", "--json"]);
+        core.share_status(true).await.unwrap();
+        arguments(
+            &scratch,
+            &["share", "status", "--user-only", "--record-check", "--json"],
+        );
+        core.share_sync().await.unwrap();
+        arguments(&scratch, &["share", "sync", "--user-only", "--json"]);
         for included in [true, false] {
             core.share_pick("agents/example".into(), "codex".into(), included)
                 .await

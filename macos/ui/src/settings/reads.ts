@@ -8,17 +8,20 @@
 // and asked for again when the write releases. A read that rejects still lets
 // the pass behind it run; the request then rejects with the last pass's error,
 // for the caller's own report, unless a later pass succeeded.
-export interface ReadOptions { automatic?: boolean }
+export interface ReadOptions { automatic?: boolean; recordCheck?: boolean }
 type Read = (options: ReadOptions) => Promise<void>;
 interface Slot {
   pending?: ReadOptions;
   done: Promise<void>;
 }
+function merge(a: ReadOptions, b: ReadOptions): ReadOptions {
+  return { automatic: a.automatic && b.automatic, recordCheck: a.recordCheck || b.recordCheck };
+}
 const waiting = (slot: Slot): ReadOptions | undefined => slot.pending;
 
 export class SettingsReads {
   private slots = new Map<string, Slot>();
-  private deferred = new Map<string, Read>();
+  private deferred = new Map<string, { read: Read; options: ReadOptions }>();
   private live = true;
   private epoch = 0;
   readonly dirty = new Set<string>();
@@ -29,7 +32,7 @@ export class SettingsReads {
     if (!this.live) return Promise.resolve();
     const active = this.slots.get(key);
     if (active) {
-      if (active.pending) active.pending = { automatic: active.pending.automatic && options.automatic };
+      if (active.pending) active.pending = merge(active.pending, options);
       else if (force) active.pending = options;
       return active.done;
     }
@@ -46,7 +49,7 @@ export class SettingsReads {
   resume(): void {
     const kept = [...this.deferred];
     this.deferred.clear();
-    for (const [key, read] of kept) this.request(key, read, { automatic: true }).catch(() => {});
+    for (const [key, { read, options }] of kept) this.request(key, read, options).catch(() => {});
   }
 
   /** The window mounted (again, under StrictMode). */
@@ -63,8 +66,8 @@ export class SettingsReads {
     this.slots.clear();
   }
 
-  private defer(key: string, read: Read): void {
-    this.deferred.set(key, read);
+  private defer(key: string, read: Read, options: ReadOptions): void {
+    this.deferred.set(key, { read, options: merge(options, this.deferred.get(key)?.options ?? options) });
     this.dirty.add(key);
   }
 
@@ -77,16 +80,16 @@ export class SettingsReads {
       const next = slot.pending;
       slot.pending = undefined;
       if (next.automatic && this.writing()) {
-        this.defer(key, read);
+        this.defer(key, read, next);
         continue;
       }
-      if (next.automatic || trailing) {
+      if (next.automatic || next.recordCheck || trailing) {
         const visible = await this.visible().catch(() => false);
         if (stopped()) return;
         const later = waiting(slot);
         if (later) {
           // Asked for during the check: decide again, now, for both.
-          slot.pending = { automatic: next.automatic && later.automatic };
+          slot.pending = merge(next, later);
           continue;
         }
         if (!visible) {
@@ -94,7 +97,7 @@ export class SettingsReads {
           continue;
         }
         if (next.automatic && this.writing()) {
-          this.defer(key, read);
+          this.defer(key, read, next);
           continue;
         }
       }

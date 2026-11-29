@@ -60,7 +60,7 @@ describe('sidebar and panes', () => {
     const { unmount, unlistened } = await renderSettings();
     unmount();
     expect(unlistened.sort()).toEqual(['onAccountChecksStatus', 'onInstallStatus', 'onPaneMenu', 'onSettingsEdit', 'onSettingsHistory', 'onSettingsRefresh', 'onSettingsStatus',
-      'onSettingsTarget', 'onUpdateStatus', 'onUsageUpdated']);
+      'onSettingsTarget', 'onShareSyncStatus', 'onUpdateStatus', 'onUsageUpdated']);
   });
 });
 
@@ -86,11 +86,11 @@ describe('Settings refresh', () => {
     expect(counts(api)).toEqual(empty);
   });
 
-  it('a timer rereads a showing Sharing pane and, with a workspace selected, both settings documents', async () => {
+  it('a timer reads both settings documents for Sharing under a workspace and skips share status', async () => {
     const { api, emit } = await renderSettings({ target: { pane: 'sharing', workspace: '/project' } });
     clear(api);
     await emit('onSettingsRefresh', { kinds: ['timer'] });
-    expect(counts(api)).toEqual({ ...empty, configShow: 2, shareList: 1, shareStatus: 1 });
+    expect(counts(api)).toEqual({ ...empty, configShow: 2 });
     expect(api.configShow).toHaveBeenCalledWith('/project');
     expect(api.configShow).toHaveBeenCalledWith(null);
   });
@@ -141,24 +141,26 @@ describe('Settings refresh', () => {
     expect(counts(api)).toEqual({ ...empty, configShow: 1, shareStatus: 2, shareList: 1 });
   });
 
-  it('a settings change and the timer refresh the Sharing badge, or the Sharing pane while it shows; a focus does not', async () => {
+  it('records on open, reads plain status on config changes and skips Sharing on timer or focus', async () => {
     const { api, emit } = await renderSettings();
+    expect(api.shareStatus.mock.calls).toEqual([[true]]);
     clear(api);
     await emit('onSettingsRefresh', { kinds: ['config'] });
     expect(counts(api)).toEqual({ ...empty, configShow: 1, shareStatus: 1 });
     await emit('onSettingsRefresh', { kinds: ['timer'] });
-    expect(counts(api)).toEqual({ ...empty, configShow: 2, shareStatus: 2 });
+    expect(counts(api)).toEqual({ ...empty, configShow: 2, shareStatus: 1 });
     await emit('onSettingsRefresh', { kinds: ['focus'] });
-    expect(counts(api)).toEqual({ ...empty, configShow: 3, shareStatus: 2 });
+    expect(counts(api)).toEqual({ ...empty, configShow: 3, shareStatus: 1 });
+    expect(api.shareStatus.mock.calls).toEqual([[false]]);
     fireEvent.click(nav('sharing')!);
     await settle();
     clear(api);
     await emit('onSettingsRefresh', { kinds: ['config'] });
     expect(counts(api)).toEqual({ ...empty, configShow: 1, shareList: 1, shareStatus: 1 });
     await emit('onSettingsRefresh', { kinds: ['timer'] });
-    expect(counts(api)).toEqual({ ...empty, configShow: 2, shareList: 2, shareStatus: 2 });
+    expect(counts(api)).toEqual({ ...empty, configShow: 2, shareList: 1, shareStatus: 1 });
     await emit('onSettingsRefresh', { kinds: ['focus'] });
-    expect(counts(api)).toEqual({ ...empty, configShow: 3, shareList: 2, shareStatus: 2 });
+    expect(counts(api)).toEqual({ ...empty, configShow: 3, shareList: 1, shareStatus: 1 });
   });
 
   it('merges repeated refreshes during a read into one trailing pass per target', async () => {
@@ -169,7 +171,7 @@ describe('Settings refresh', () => {
     api.configShow.mockImplementationOnce(held);
     api.rolesShow.mockImplementationOnce(held);
     api.shareStatus.mockImplementationOnce(held);
-    for (const kind of ['timer', 'focus', 'config', 'timer']) await emit('onSettingsRefresh', { kinds: [kind] });
+    for (const kind of ['config', 'timer', 'focus', 'config', 'timer']) await emit('onSettingsRefresh', { kinds: [kind] });
     expect(counts(api)).toEqual({ ...empty, configShow: 1, rolesShow: 1, shareStatus: 1 });
     await act(async () => { finish[0]!(fixtures.configShow); finish[1]!(fixtures.roles); finish[2]!(fixtures.shareStatus); });
     await settle();
@@ -366,6 +368,21 @@ describe('Settings refresh', () => {
     expect(document.body.dataset.pane).toBe('accounts');
   });
 
+  it('records once across two targets while Settings stays visible', async () => {
+    const { emit, api } = await renderSettings({ target: { pane: 'general', open_id: 7, became_visible: true } });
+    await emit('onSettingsTarget', { pane: 'sharing', open_id: 8, became_visible: false });
+    expect(document.body.dataset.pane).toBe('sharing');
+    expect(api.shareStatus.mock.calls.filter(([record]) => record)).toHaveLength(1);
+  });
+
+  it('records one check when a native restore arrives with focus', async () => {
+    const { api, emit } = await renderSettings({ target: { pane: 'sharing' } });
+    clear(api);
+    await emit('onSettingsRefresh', { kinds: ['restore', 'focus'] });
+    await emit('onSettingsRefresh', { kinds: ['focus', 'timer'] });
+    expect(api.shareStatus.mock.calls).toEqual([[true]]);
+  });
+
   it('loads Accounts on native open while WebKit is hidden and animation frames are paused', async () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
@@ -386,11 +403,13 @@ describe('Settings refresh', () => {
   });
 
   it('coalesces a retained startup target and its late event but catches up on the next open', async () => {
-    const target = { pane: 'sharing', open_id: 1 };
+    const target = { pane: 'sharing', open_id: 1, became_visible: true };
     const { api, emit } = await renderSettings({ target });
     await emit('onSettingsTarget', target);
     expect(counts(api)).toEqual({ ...empty, configShow: 1, shareList: 1, shareStatus: 1 });
+    expect(api.shareStatus.mock.calls).toEqual([[true]]);
     await emit('onSettingsTarget', { ...target, open_id: 2 });
+    expect(api.shareStatus.mock.calls).toEqual([[true], [true]]);
     expect(counts(api)).toEqual({ ...empty, configShow: 2, shareList: 2, shareStatus: 2 });
   });
 

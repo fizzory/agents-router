@@ -29,6 +29,8 @@ button { font: inherit; color: inherit; cursor: default; }
 .last-row { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-3); min-height: 28px; margin-top: var(--space-2); padding: var(--space-1) var(--space-4) 0; border-top: 1px solid var(--hairline); font: var(--type-small); }
 /* The update row: one 28px line in every state. The button or the progress takes the right end. */
 .update-dot { flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.share-sync-reason { display: block; color: var(--ink-muted); }
+.share-pending-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .update-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-progress { flex: 0 0 auto; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .last-row .button-inline { flex: 0 0 auto; }

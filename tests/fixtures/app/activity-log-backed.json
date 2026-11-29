@@ -27,7 +27,7 @@
       "kept": [],
       "conflicts": [],
       "seconds": 0.0,
-      "id": "2027-01:28"
+      "id": "2027-01:26"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -66,7 +66,7 @@
       "kept": [],
       "conflicts": [],
       "seconds": 0.0,
-      "id": "2027-01:27"
+      "id": "2027-01:25"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -84,7 +84,7 @@
       "command": "agt share kinds add mcp --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:26"
+      "id": "2027-01:24"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -102,7 +102,7 @@
       "command": "agt share kinds remove mcp --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:25"
+      "id": "2027-01:23"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -130,7 +130,7 @@
       "kept": [],
       "conflicts": [],
       "seconds": 0.0,
-      "id": "2027-01:24"
+      "id": "2027-01:22"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -150,7 +150,7 @@
       "command": "agt share pick agents/example --in codex --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:23"
+      "id": "2027-01:21"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -165,7 +165,7 @@
       "kept": [],
       "conflicts": [],
       "seconds": 0.0,
-      "id": "2027-01:22"
+      "id": "2027-01:20"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -185,7 +185,7 @@
       "command": "agt share pick agents/example --not-in codex --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:21"
+      "id": "2027-01:19"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -203,7 +203,7 @@
       "command": "agt share pick --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:20"
+      "id": "2027-01:18"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -221,7 +221,7 @@
       "command": "agt share pick --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:19"
+      "id": "2027-01:17"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -239,7 +239,7 @@
       "command": "agt share pick --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:18"
+      "id": "2027-01:16"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -257,25 +257,7 @@
       "command": "agt share pick --json",
       "by": "command",
       "user_said": null,
-      "id": "2027-01:17"
-    },
-    {
-      "time": "2027-01-15T08:00:00+0000",
-      "type": "setting",
-      "workspace": null,
-      "family": null,
-      "file": "<ROOT>/agt/settings.toml",
-      "level": "user",
-      "key": "share.watcher",
-      "old": null,
-      "new": false,
-      "old_present": false,
-      "new_present": true,
-      "backup": "<ROOT>/agt/state/backups/settings/<BACKUP>.toml",
-      "command": "agt share status --user-only --json",
-      "by": "command",
-      "user_said": null,
-      "id": "2027-01:16"
+      "id": "2027-01:15"
     },
     {
       "time": "2027-01-15T08:00:00+0000",
@@ -287,24 +269,6 @@
       "key": "share.tool_widening",
       "old": null,
       "new": "allow-if-shell",
-      "old_present": false,
-      "new_present": true,
-      "backup": "<ROOT>/agt/state/backups/settings/<BACKUP>.toml",
-      "command": "agt share status --user-only --json",
-      "by": "command",
-      "user_said": null,
-      "id": "2027-01:15"
-    },
-    {
-      "time": "2027-01-15T08:00:00+0000",
-      "type": "setting",
-      "workspace": null,
-      "family": null,
-      "file": "<ROOT>/agt/settings.toml",
-      "level": "user",
-      "key": "share.push_on_save",
-      "old": null,
-      "new": false,
       "old_present": false,
       "new_present": true,
       "backup": "<ROOT>/agt/state/backups/settings/<BACKUP>.toml",

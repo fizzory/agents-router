@@ -89,6 +89,7 @@ def main():
                             ["usage", "--probe-codex", "--json"],
                             ["config", "show", "--all", "--json"],
                             ["accounts", "list", "--cached-only", "--json"],
+                            ["share", "status", "--user-only", "--record-check", "--json"],
                             ["share", "status", "--user-only", "--json"]]
         # Opening the popover checks enabled fixture accounts with no cached login check.
         allowed_requests.extend(["accounts", "check", account["name"], "--runtime", runtime["runtime"], "--json"]
