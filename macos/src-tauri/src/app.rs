@@ -11,6 +11,7 @@ use crate::{
     panes::RoleEdit,
     popover_menu::{self, MenuSession},
     settings::{self, SettingsCore},
+    share_sync::{self, SyncController, SyncSnapshot},
     terminal::{LoginResult, TerminalAction, TerminalLauncher},
     update_app,
     watcher::{SettingsWatcher, WatchPaths},
@@ -91,6 +92,8 @@ pub struct AppState {
     popover_menu: Mutex<MenuSession>,
     pub settings_target: Mutex<serde_json::Value>,
     missed_refresh: Mutex<MissedRefresh>,
+    settings_restore: AtomicBool,
+    pub settings_check_due: AtomicBool,
 }
 
 fn usage_error(error: ClientError) -> String {
@@ -118,13 +121,24 @@ pub(crate) fn main_thread(
         log(&format!("main-thread dispatch failed: {error}"));
     }
 }
-fn settings_is_visible(app: &tauri::AppHandle) -> bool {
+pub(crate) fn settings_is_visible(app: &tauri::AppHandle) -> bool {
     app.get_webview_window("settings")
         .is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 #[tauri::command]
 fn settings_visible(app: tauri::AppHandle) -> bool {
     settings_is_visible(&app)
+}
+
+pub(crate) fn remember_settings_hide(app: &tauri::AppHandle) {
+    app.state::<AppState>()
+        .settings_restore
+        .store(true, Ordering::Relaxed);
+}
+pub(crate) fn clear_settings_restore(app: &tauri::AppHandle) {
+    app.state::<AppState>()
+        .settings_restore
+        .store(false, Ordering::Relaxed);
 }
 
 /// The `settings-refresh` kinds that came while Settings wasn't visible. tao's
@@ -377,8 +391,13 @@ fn open_settings(
     runtime: Option<String>,
     account: Option<String>,
     install: Option<bool>,
+    waiting: Option<bool>,
 ) {
-    let target = serde_json::json!({"pane": if account.is_some() { "accounts" } else { "general" }, "runtime": runtime, "account": account});
+    let target = if waiting == Some(true) {
+        serde_json::json!({"pane": "sharing", "waiting": true})
+    } else {
+        serde_json::json!({"pane": if account.is_some() { "accounts" } else { "general" }, "runtime": runtime, "account": account})
+    };
     main_thread(&app, move |app, mtm| {
         native::open_settings(&app, mtm, target)
     });
@@ -388,11 +407,13 @@ fn open_settings(
 }
 #[tauri::command]
 fn get_settings_target(state: State<'_, AppState>) -> serde_json::Value {
-    state
+    let mut target = state
         .settings_target
         .lock()
         .expect("settings target")
-        .clone()
+        .clone();
+    target["became_visible"] = state.settings_check_due.load(Ordering::Relaxed).into();
+    target
 }
 
 #[tauri::command]
@@ -716,8 +737,68 @@ async fn share_list(state: State<'_, SettingsCore>) -> Result<serde_json::Value,
     settings::outcome_json(state.share_list().await.map_err(|e| e.to_string())?)
 }
 #[tauri::command]
-async fn share_status(state: State<'_, SettingsCore>) -> Result<serde_json::Value, String> {
-    settings::outcome_json(state.share_status().await.map_err(|e| e.to_string())?)
+async fn share_status(
+    app: tauri::AppHandle,
+    state: State<'_, SettingsCore>,
+) -> Result<serde_json::Value, String> {
+    read_share_status(
+        &state,
+        &app.state::<AppState>().settings_check_due,
+        settings_is_visible(&app),
+    )
+    .await
+}
+async fn read_share_status(
+    state: &SettingsCore,
+    due: &AtomicBool,
+    visible: bool,
+) -> Result<serde_json::Value, String> {
+    let record_check = visible && due.swap(false, Ordering::Relaxed);
+    let result = state.share_status(record_check).await;
+    if record_check && !matches!(result, Ok(CommandOutcome::Data(_))) {
+        due.store(true, Ordering::Relaxed);
+    }
+    settings::outcome_json(result.map_err(|e| e.to_string())?)
+}
+#[tauri::command]
+async fn get_share_pending(app: tauri::AppHandle) -> Option<crate::share_sync::ShareCounts> {
+    tokio::task::spawn_blocking(move || share_sync::read_pending(&app.state::<AppPaths>()))
+        .await
+        .ok()
+        .flatten()
+}
+#[tauri::command]
+fn get_share_sync_status(controller: State<'_, SyncController>) -> SyncSnapshot {
+    controller.status()
+}
+#[tauri::command]
+async fn share_sync(
+    app: tauri::AppHandle,
+    controller: State<'_, SyncController>,
+) -> Result<SyncSnapshot, String> {
+    let publish = |status: &SyncSnapshot| {
+        let _ = app.emit("share-sync-status", status);
+    };
+    let Some(run) = controller.begin(publish) else {
+        return Ok(controller.status());
+    };
+    let (reply, response) = tokio::sync::oneshot::channel();
+    tauri::async_runtime::spawn(async move {
+        let publish = |status: &SyncSnapshot| {
+            let _ = app.emit("share-sync-status", status);
+        };
+        let controller = app.state::<SyncController>();
+        let settings = app.state::<SettingsCore>();
+        let success = controller
+            .run(run, settings.share_sync(), reply, publish)
+            .await;
+        refresh_settings(&app, &["share"]);
+        if success {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            controller.clear_success(run, publish);
+        }
+    });
+    response.await.map_err(|err| err.to_string())
 }
 #[tauri::command]
 async fn share_kind(
@@ -828,6 +909,43 @@ fn known_account(state: &AppState, runtime: &str, account: &str) -> Result<(), S
 mod missed_refresh_tests {
     use super::MissedRefresh;
 
+    #[tokio::test]
+    async fn failed_visibility_check_retries_on_next_visible_status() {
+        use super::{read_share_status, AgtClient, AtomicBool, Ordering, SettingsCore};
+        use crate::terminal::tests::Scratch;
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let scratch = Scratch::new("retry-settings-check");
+        let launcher = scratch.0.join("fake-agt");
+        fs::write(
+            &launcher,
+            "#!/bin/sh\necho \"$@\" >> calls\ncat status.json\n",
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        let client = AgtClient::with_env(launcher, vec![], Some(scratch.0.clone())).unwrap();
+        let state = SettingsCore::new(client, scratch.0.clone());
+        let due = AtomicBool::new(true);
+        assert!(read_share_status(&state, &due, true).await.is_err());
+        assert!(due.load(Ordering::Relaxed));
+        fs::write(
+            scratch.0.join("status.json"),
+            include_bytes!("../../../tests/fixtures/app/share-status-off.json"),
+        )
+        .unwrap();
+        for visible in [false, true, true] {
+            read_share_status(&state, &due, visible).await.unwrap();
+        }
+        let calls = fs::read_to_string(scratch.0.join("calls")).unwrap();
+        assert_eq!(
+            calls
+                .lines()
+                .map(|line| line.contains("--record-check"))
+                .collect::<Vec<_>>(),
+            [true, false, true, false]
+        );
+    }
+
     #[test]
     fn kinds_dropped_while_hidden_go_out_once_with_the_next_focus() {
         let mut missed = MissedRefresh::default();
@@ -868,10 +986,7 @@ mod missed_refresh_tests {
         assert_eq!(missed.route(true, &["focus"]).unwrap(), ["focus"]);
         // Cleared, not switched off: what comes while hidden again is kept again.
         assert_eq!(missed.route(false, &["share"]), None);
-        assert_eq!(
-            missed.route(true, &["focus"]).unwrap(),
-            ["focus", "share"]
-        );
+        assert_eq!(missed.route(true, &["focus"]).unwrap(), ["focus", "share"]);
     }
 }
 
@@ -903,6 +1018,8 @@ mod account_command_tests {
             popover_menu: Mutex::new(MenuSession::default()),
             settings_target: Mutex::new(serde_json::json!({})),
             missed_refresh: Mutex::default(),
+            settings_restore: AtomicBool::default(),
+            settings_check_due: AtomicBool::default(),
         };
         let app = tauri::test::mock_builder()
             .manage(state)
@@ -1190,12 +1307,7 @@ pub fn run() {
     diag_log::init(&paths, &identifier);
     log(&start_line(&context, &identifier, paths.test));
     let launcher = launcher(&paths).unwrap_or_else(|e| refuse(e));
-    let client = AgtClient::with_env(
-        launcher.clone(),
-        paths.child_env(),
-        paths.test.then(|| paths.child_home()),
-    )
-    .expect("absolute launcher");
+    let client = AgtClient::for_app(launcher.clone(), &paths).expect("absolute launcher");
     let settings = SettingsCore::new(client.clone(), paths.child_home());
     let terminal =
         TerminalLauncher::new(launcher, paths.handoffs()).expect("absolute handoff path");
@@ -1220,6 +1332,8 @@ pub fn run() {
         popover_menu: Mutex::new(MenuSession::default()),
         settings_target: Mutex::new(serde_json::json!({"pane":"general"})),
         missed_refresh: Mutex::default(),
+        settings_restore: AtomicBool::default(),
+        settings_check_due: AtomicBool::default(),
     };
     // The login item follows the bundle identifier, so a test build never replaces
     // the release's, and it reopens a test build with its chosen folders.
@@ -1247,6 +1361,7 @@ pub fn run() {
         .manage(update_app::UpdateController::default())
         .plugin(autostart)
         .manage(state)
+        .manage(SyncController::default())
         .manage(settings)
         .manage(installer)
         .manage(paths)
@@ -1281,6 +1396,9 @@ pub fn run() {
             accounts_add,
             share_list,
             share_status,
+            share_sync,
+            get_share_pending,
+            get_share_sync_status,
             share_kind,
             share_pick,
             activity_log,
@@ -1359,7 +1477,23 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Focused(true) if window.label() == "settings" => {
                     // With what came while minimized or with the app hidden.
-                    refresh_settings(app, &["focus"]);
+                    let restored = app
+                        .state::<AppState>()
+                        .settings_restore
+                        .swap(false, Ordering::Relaxed);
+                    if restored {
+                        app.state::<AppState>()
+                            .settings_check_due
+                            .store(true, Ordering::Relaxed);
+                    }
+                    refresh_settings(
+                        app,
+                        if restored {
+                            &["focus", "restore"]
+                        } else {
+                            &["focus"]
+                        },
+                    );
                     request_usage(app, true, "reactivation")
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -1452,6 +1586,7 @@ pub fn run() {
                     }
                 }
             }
+            native::observe_settings_hide(app, mtm)?;
             native::observe_wake(mtm, watcher.wake_trigger());
             *app.state::<AppState>().watcher.lock().expect("watcher") = Some(watcher);
             request_usage(app.handle(), true, "startup");

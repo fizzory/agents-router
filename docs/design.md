@@ -135,6 +135,8 @@ home = "~/.agents-router/homes/codex/plus-2"
 
 `agt accounts add max-2` creates the folder and opens the vendor's own CLI with that folder set, so the user logs in through the normal flow. The tool never reads the resulting credential file.
 
+For cross-CLI sharing, `agt share sync` writes the selected copies. Sessions check for pending changes. MCP startup reports the cached result. [Sharing](share.md#when-to-run-agt-share-sync)
+
 ### Claude Code: inject the shared setup at launch
 
 Each account folder holds only what must be per account: the login, the `.claude.json` state file (which caches the account identity, so it can't be shared), and session history. Everything else is passed to each `claude -p` run from the primary setup:

@@ -146,6 +146,7 @@ struct Inner {
     env: crate::app_paths::ChildEnv,
     /// The working folder when a request names no workspace.
     cwd: Option<PathBuf>,
+    test_cache_home: Option<PathBuf>,
     deadline: Duration,
     flights: Mutex<HashMap<Resource, Flight>>,
 }
@@ -174,6 +175,27 @@ impl AgtClient {
         env: crate::app_paths::ChildEnv,
         cwd: Option<PathBuf>,
     ) -> Result<Self, ClientError> {
+        Self::configured(launcher, env, cwd, None)
+    }
+
+    pub fn for_app(
+        launcher: PathBuf,
+        paths: &crate::app_paths::AppPaths,
+    ) -> Result<Self, ClientError> {
+        Self::configured(
+            launcher,
+            paths.child_env(),
+            paths.test.then(|| paths.child_home()),
+            paths.test.then(|| paths.agt_home.path.clone()),
+        )
+    }
+
+    fn configured(
+        launcher: PathBuf,
+        env: crate::app_paths::ChildEnv,
+        cwd: Option<PathBuf>,
+        test_cache_home: Option<PathBuf>,
+    ) -> Result<Self, ClientError> {
         if !launcher.is_absolute()
             || cwd.as_ref().is_some_and(|p| !p.is_absolute())
             || env.iter().any(|(name, value)| {
@@ -192,6 +214,7 @@ impl AgtClient {
                 launcher,
                 env,
                 cwd,
+                test_cache_home,
                 deadline: Duration::from_secs(30),
                 flights: Mutex::new(HashMap::new()),
             }),
@@ -298,7 +321,7 @@ impl AgtClient {
         let mut command = Command::new(&self.inner.launcher);
         command
             .args(request.argv())
-            .kill_on_drop(true)
+            .kill_on_drop(request.command != CommandKind::ShareSync)
             .stdin(std::process::Stdio::null());
         for (name, value) in &self.inner.env {
             match value {
@@ -313,7 +336,13 @@ impl AgtClient {
     }
 
     async fn execute(&self, request: &Request) -> Result<CommandOutcome, ClientError> {
+        if let Some(home) = &self.inner.test_cache_home {
+            crate::app_paths::check_share_cache(home).map_err(ClientError::InvalidRequest)?;
+        }
         let mut command = self.command(request);
+        if request.command == CommandKind::ShareSync {
+            return execute_share_sync(command).await;
+        }
         let output = timeout(self.inner.deadline, command.output())
             .await
             .map_err(|_| ClientError::TimedOut)?
@@ -325,6 +354,65 @@ impl AgtClient {
             &output.stderr,
         )
     }
+}
+
+/// Installers may inherit the launcher's pipes. Drain both while it runs, then
+/// collect the bytes it left in each pipe without waiting for a descendant's EOF.
+async fn execute_share_sync(mut command: Command) -> Result<CommandOutcome, ClientError> {
+    use std::process::Stdio;
+    let execution = |err: std::io::Error| ClientError::Execution(err.to_string());
+    let mut child = command
+        .process_group(0)
+        .env("AGT_APP_SHARE_SYNC", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(execution)?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (exited, exit) = tokio::sync::watch::channel(());
+    let (status, output, messages) = tokio::join!(
+        async {
+            let status = child.wait().await;
+            drop(exited);
+            status
+        },
+        drain_sync_pipe(stdout, exit.clone()),
+        drain_sync_pipe(stderr, exit),
+    );
+    let messages = messages.map_err(execution)?;
+    let diagnostics = String::from_utf8_lossy(&messages)
+        .lines()
+        .filter(|line| !matches!(*line, "agt-share-progress 1 0" | "agt-share-progress 0 1"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    interpret_exit(
+        CommandKind::ShareSync,
+        status.map_err(execution)?.code(),
+        &output.map_err(execution)?,
+        diagnostics.as_bytes(),
+    )
+}
+
+async fn drain_sync_pipe(
+    mut pipe: impl tokio::io::AsyncRead + std::os::fd::AsRawFd + Unpin,
+    mut exit: tokio::sync::watch::Receiver<()>,
+) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    tokio::select! {
+        _ = exit.changed() => {
+            // FIONREAD returns the bytes already queued on this open pipe.
+            // This task is the only reader, so all of them can be read now.
+            let mut queued: libc::c_int = 0;
+            if unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut queued) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            pipe.take(queued as u64).read_to_end(&mut bytes).await?;
+        }
+        result = pipe.read_to_end(&mut bytes) => { result?; }
+    }
+    Ok(bytes)
 }
 
 pub fn interpret_exit(
@@ -343,6 +431,7 @@ pub fn interpret_exit(
             && matches!(
                 kind,
                 CommandKind::ShareStatus
+                    | CommandKind::ShareSync
                     | CommandKind::SharePick
                     | CommandKind::ShareUndo
                     | CommandKind::ShareKindsAdd
@@ -358,6 +447,14 @@ pub fn interpret_exit(
     let decoded = models::decode(kind, stdout).map_err(|e| {
         if code == Some(0) {
             ClientError::InvalidResponse(e)
+        } else if kind == CommandKind::ShareSync && stderr.is_empty() {
+            // Some command refusals (such as a worker trying to sync) are
+            // plain stdout even with --json. Preserve the reported reason.
+            let message = String::from_utf8_lossy(stdout);
+            match message.trim().lines().next() {
+                Some(line) if !line.starts_with(['{', '[']) => ClientError::Execution(line.into()),
+                _ => failure(),
+            }
         } else {
             failure()
         }
@@ -376,13 +473,19 @@ pub fn interpret_exit(
         (Some(1), Snapshot::Error(error))
             if matches!(
                 kind,
-                CommandKind::AccountsAddCheck
+                CommandKind::ShareSync
+                    | CommandKind::AccountsAddCheck
                     | CommandKind::AccountsEnable
                     | CommandKind::AccountsDisable
                     | CommandKind::AccountsCheck
             ) =>
         {
             Ok(CommandOutcome::Refused(error.error))
+        }
+        (Some(1), Snapshot::ShareSync(data @ models::ShareSyncReport::Run { .. }))
+            if kind == CommandKind::ShareSync =>
+        {
+            Ok(CommandOutcome::Data(Box::new(Snapshot::ShareSync(data))))
         }
         (Some(1), Snapshot::ShareMutation(data))
             if matches!(
@@ -454,7 +557,7 @@ mod tests {
 
     #[test]
     fn exits_are_command_specific() {
-        let status = br#"{"enabled":true,"attention":[{"message":"choose"}],"conflicts":["a"]}"#;
+        let status = br#"{"enabled":true,"to_sync":0,"waits":1,"attention":[{"message":"choose"}],"conflicts":["a"]}"#;
         assert!(matches!(
             interpret_exit(CommandKind::ShareStatus, Some(1), status, b""),
             Ok(CommandOutcome::Data(_))

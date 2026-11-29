@@ -5,8 +5,7 @@ happened, who acts on it (`who`):
 
 - `choice`: you decide (a conflict, a new item waiting for targets);
 - `action`: you do something by hand (fix a file agt can't read);
-- `agent`: an agent can run the fix alone (for kinds still to come, such as a
-  stopped watcher).
+- `agent`: an agent can run the fix alone.
 
 Each entry also has the command that fixes it (`fix`, one or more), and when
 agt first saw it (`since`), which survives later runs. A command that names
@@ -20,6 +19,8 @@ kind and day, and the file is kept under 256 KB.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import hashlib
 import contextlib
 import json
 import re
@@ -71,8 +72,9 @@ def entries(plan: planner.Plan, current: State) -> list[dict[str, Any]]:
         elif decision.action == engine.WAIT and decision.reason != "saved less than 3 s ago":
             found.append(_entry("unreadable", item.key, "action", f"agt can't read {name}: {decision.reason}", [],
                                 folders=folders, why=decision.reason))
-        elif decision.reason == planner.NEW_WAITING:
-            found.append(_entry("new", item.key, "choice", f"{name} is new and waits for you to pick where it goes",
+        elif decision.reason == planner.NEW_WAITING and any(
+                cell.note.startswith(planner.NEW_WAITING) for cell in item.cells.values()):
+            found.append(_entry("new", item.key, "choice", f"{name} is new. Pick where it goes",
                                 [f"agt share pick {name} --in <label>"], folders=folders))
         failing = (current.items.get(item.key) or {}).get("failing") or {}
         if failing.get("runs", 0) >= FAILING_RUNS:
@@ -83,8 +85,7 @@ def entries(plan: planner.Plan, current: State) -> list[dict[str, Any]]:
         label = frozen["label"]
         found.append(_entry("frozen", FOLDER, "choice",
                             f"{frozen['gone']} of {frozen['known']} {frozen['kind']} disappeared from {label} at once, "
-                            "so agt deletes nothing there until you say", [f"agt share sync --allow-deletes {label}",
-                                                                          f"agt share sync --refill {label}"], label))
+                            "so agt deletes nothing there until you say", planner.freeze_commands(label, plan.options.project), label))
     for skipped in plan.unrenamed:
         found.append(_entry("rename", f"{skipped['kind']}/{skipped['old']}", "choice", skipped["message"],
                             [f"agt share mv {skipped['old']} {skipped['new']}"] if skipped.get("new") else []))
@@ -144,6 +145,53 @@ def grouped(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return joined
 
 
+@dataclass
+class Summary:
+    changes: dict[str, list[str]]
+    entries: list[dict[str, Any]]
+    waits: list[dict[str, Any]]
+    complete: bool
+
+    def counts(self) -> dict[str, int]:
+        return {"to_sync": len(self.changes), "waits": len(self.waits)}
+
+    def cached(self) -> dict[str, Any] | None:
+        if not self.complete:
+            return None
+        content = json.dumps({k: sorted(v) for k, v in self.changes.items()}, sort_keys=True)
+        return {**self.counts(), "digest": hashlib.sha256(content.encode()).hexdigest(), "attention": self.waits}
+
+
+def summary(plan: planner.Plan, current: State) -> Summary:
+    """Count a distinct item once, however many eligible folders need a write."""
+
+    from agents_router.share import hooks, names, plugin_parts
+
+    changes: dict[str, list[str]] = {}
+    branch_removals = {item.key for item in plan.items if item.decision and
+                       item.decision.reason.startswith("its original isn't checked out here")}
+    for change in plan.changes:
+        key = f"{change.kind}/{names.identity(change.name)}"
+        if change.action != "remove" or key in branch_removals:
+            changes.setdefault(key, []).append(str([change.action, change.version, sorted(change.labels)]))
+    if plan.instructions and plan.instructions.writes:
+        changes["instructions"] = [str(plan.instructions.decision.version), *(c.label for c in plan.instructions.writes)]
+    if plan.claude_import and plan.claude_import.action in ("make", "remove"):
+        changes["repo-import"] = [plan.claude_import.action]
+    for kind in (plan.mcp, plan.plugins):
+        if kind:
+            for item, label in kind.writes:
+                changes.setdefault(item.key, []).append(str([label, item.decision.version]))
+    if plan.hooks:
+        for name, label in hooks.changes(plan.hooks):
+            changes.setdefault("hooks/" + name, []).append(label)
+    if plan.plugin_parts:
+        for name, detail in plugin_parts.changes(plan.plugin_parts, plan.included):
+            changes.setdefault("plugin-parts/" + name, []).append(detail)
+    found = entries(plan, current)
+    return Summary(changes, found, grouped(found), not plan.fresh_edits)
+
+
 def commands(entry: dict[str, Any]) -> list[str]:
     """An entry's fixes as a person types them. Resolving and picking with no answer ask for it (an agent gets
     the choices), so those go bare; any other placeholder reads <cli>."""
@@ -167,9 +215,14 @@ def save(plan: planner.Plan, current: State, keys: set[str] | None = None) -> li
     fresh = [{**entry, "since": since.get(entry["id"]) or now} for entry in entries(plan, current)
              if keys is None or entry["item"] in keys]
     result = kept + fresh
-    if result != before:
+    from agents_router.share import scope
+
+    target = scope.current()
+    metadata = {"root": str(target.root.resolve()), "owner": str((target.main or target.root).resolve())} if target.project else {}
+    record = {"entries": result, **metadata}
+    if (result or before or path().exists()) and record != fsutil.read_json(path(), {}):
         fsutil.make_private_dir(path().parent)
-        fsutil.write_json(path(), {"entries": result})
+        fsutil.write_json(path(), record)
     return result
 
 

@@ -13,11 +13,11 @@ use objc2::{
     AnyThread, MainThreadMarker, Message,
 };
 use objc2_app_kit::{
-    NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSApplication, NSEvent,
-    NSEventType, NSFloatingWindowLevel, NSFont, NSImage, NSMenuDidSendActionNotification, NSScreen,
-    NSStatusBar, NSWindow, NSWindowCollectionBehavior, NSWindowDidResizeNotification,
-    NSWindowNumberListOptions, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
-    NSWorkspaceDidWakeNotification,
+    NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSApplication,
+    NSApplicationDidHideNotification, NSEvent, NSEventType, NSFloatingWindowLevel, NSFont, NSImage,
+    NSMenuDidSendActionNotification, NSScreen, NSStatusBar, NSWindow, NSWindowCollectionBehavior,
+    NSWindowDidMiniaturizeNotification, NSWindowDidResizeNotification, NSWindowNumberListOptions,
+    NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace, NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSData, NSDate, NSDateFormatter, NSDictionary, NSNotification,
@@ -73,7 +73,42 @@ pub fn observe_wake(_mtm: MainThreadMarker, wake: WakeTrigger) {
         WAKE_OBSERVER.with(|slot| *slot.borrow_mut() = Some(Observer { center, token }));
     }
 }
+thread_local! { static SETTINGS_HIDE_OBSERVERS: RefCell<Vec<Observer>> = const { RefCell::new(Vec::new()) }; }
+
+/// Restoring a minimized window or unhiding the app sends focus without a
+/// settings-target. Arm one recorded check for that focus, never for a timer.
+pub fn observe_settings_hide(app: &tauri::App, _mtm: MainThreadMarker) -> tauri::Result<()> {
+    let window = app.get_webview_window("settings").expect("settings window");
+    let native_window = window.ns_window()?;
+    let center = NSNotificationCenter::defaultCenter();
+    let handle = app.handle().clone();
+    let block = block2::RcBlock::new(move |_note: NonNull<NSNotification>| {
+        app::remember_settings_hide(&handle)
+    });
+    // SAFETY: Tauri owns this NSWindow and retains it when Settings closes.
+    // AppKit delivers both notifications on the main thread.
+    unsafe {
+        for (name, object) in [
+            (
+                NSWindowDidMiniaturizeNotification,
+                native_window.cast::<AnyObject>().as_ref(),
+            ),
+            (NSApplicationDidHideNotification, None),
+        ] {
+            let token =
+                center.addObserverForName_object_queue_usingBlock(Some(name), object, None, &block);
+            SETTINGS_HIDE_OBSERVERS.with(|all| {
+                all.borrow_mut().push(Observer {
+                    center: center.clone(),
+                    token,
+                })
+            });
+        }
+    }
+    Ok(())
+}
 pub fn stop_observing(_mtm: MainThreadMarker) {
+    SETTINGS_HIDE_OBSERVERS.with(|all| all.borrow_mut().clear());
     WAKE_OBSERVER.with(|slot| slot.borrow_mut().take());
     RESIZE_OBSERVER.with(|slot| slot.borrow_mut().take());
 }
@@ -733,6 +768,14 @@ pub fn open_settings(app: &tauri::AppHandle, mtm: MainThreadMarker, mut target: 
     // The retained target and its event can reach a mounting webview in either order.
     static OPEN_ID: AtomicU64 = AtomicU64::new(1);
     target["open_id"] = OPEN_ID.fetch_add(1, Ordering::Relaxed).into();
+    let became_visible = !app::settings_is_visible(app);
+    if became_visible {
+        app.state::<app::AppState>()
+            .settings_check_due
+            .store(true, Ordering::Relaxed);
+    }
+    target["became_visible"] = became_visible.into();
+    app::clear_settings_restore(app);
     hide(app, mtm, "settings");
     *app.state::<app::AppState>()
         .settings_target

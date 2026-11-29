@@ -6,7 +6,7 @@
     "settings"
   ],
   "permissions": [
-    "allow-get-snapshot", "allow-get-account-checks",
+    "allow-get-snapshot", "allow-get-account-checks", "allow-get-share-sync-status", "allow-share-sync",
     "allow-get-settings-target",
     "allow-settings-visible",
     "allow-show-setting-menu",

@@ -6,6 +6,7 @@ import json
 import os
 from unittest.mock import patch
 
+import helpers  # isolates the test process from user settings
 from test_share_items import ItemBase
 from test_share_sync import age
 
@@ -41,7 +42,7 @@ class SetupScreenTests(ItemBase):
         out = self.setup(*command.split()[2:])
         self.assertIn("agt setup  ✓ done\n\n  +  Claude Code  installed the agents-router plugin\n", out)
         self.assertIn("  +  Sharing      9 copies in 4 folders\n      + agents/dana ", out)  # one headline, one list
-        self.assertIn("\n  agt keeps them the same from now on: every minute, and at each session start in Claude Code.\n", out)
+        self.assertIn("\n  Run `agt share sync` to share later changes.\n", out)
         self.assertNotIn("Saved your answers", out)
         self.assertNotIn("Next:", out)
         self.assertGreater(out.index("Still needed from you"), out.index("  +  Sharing"))  # last, once
@@ -50,7 +51,8 @@ class SetupScreenTests(ItemBase):
         self.assertTrue(saved.enabled)
         self.assertEqual(saved.off, {"skills/gamma-apikey"})
         self.assertTrue((self.user / ".kiro" / "agents" / "dana.json").exists())
-        self.assertTrue((self.user / "Library" / "LaunchAgents" / f"{triggers.LABEL}.plist").exists())
+        self.assertFalse(triggers.plist_path().exists())
+        self.assertIn("SessionStart", json.loads((self.claude / "settings.json").read_text())["hooks"])
 
     def test_a_person_gets_a_short_apply_command_that_applies(self):
         preview = self.setup("--dry-run")

@@ -2,6 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import statusOff from '../../../../tests/fixtures/app/share-status-off.json';
 import { cssTime } from '../shared/motion';
+import { hide, renderPopover, show } from '../test/popover';
 import { media } from '../test/dom';
 import { envelope, fixtures, nav, NOW, renderSettings, settingRow, settle } from '../test/settings';
 
@@ -208,6 +209,89 @@ describe('Accounts', () => {
 });
 
 describe('Sharing', () => {
+  it('keeps sync Retry when the launcher disappears during refresh', async () => {
+    const { api, emit } = await renderSettings({ target: { pane: 'sharing' } });
+    api.shareSync.mockResolvedValue({ run_id: 1, phase: 'failed', reason: 'Launcher missing' });
+    fireEvent.click(screen.getByRole('button', { name: 'Sync user folders' }));
+    await settle();
+    api.shareList.mockRejectedValue(new Error('Launcher missing'));
+    await emit('onSettingsRefresh', { kinds: ['share'] });
+    expect(document.querySelector('.share-sync-header')?.textContent).toContain("Couldn't sync");
+    const header = within(document.querySelector<HTMLElement>('.share-sync-header')!);
+    fireEvent.click(header.getByRole('button', { name: 'Retry' }));
+    expect(api.shareSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers a dropped completion in both retained windows', async () => {
+    const settings = await renderSettings({ target: { pane: 'sharing' } });
+    const panel = await renderPopover();
+    panel.api.getSharePending.mockResolvedValue({ to_sync: 2, waits: 0 });
+    hide(); show(); await settle();
+    const finished = { run_id: 8, phase: 'failed' as const, reason: 'Read-only folder' };
+    settings.api.shareSync.mockResolvedValue(finished);
+    const start = { run_id: 8, phase: 'syncing' as const };
+    await settings.emit('onShareSyncStatus', start);
+    panel.sync(start);
+    expect(within(panel.container).getByRole('button', { name: 'Syncing…' })).toBeTruthy();
+    // No completion event arrives. A new activation must consult the controller.
+    settings.api.getShareSyncStatus.mockResolvedValue(finished);
+    panel.api.getShareSyncStatus.mockResolvedValue(finished);
+    hide(); show(); await settle();
+    await settings.emit('onSettingsRefresh', { kinds: ['focus'] });
+    for (const view of [panel, settings]) {
+      expect(within(view.container).queryByRole('button', { name: 'Retry' })).toBeTruthy();
+    }
+    // A late event from an earlier run must not disable either button again.
+    panel.sync({ ...start, run_id: 7 });
+    await settings.emit('onShareSyncStatus', { ...start, run_id: 7 });
+    expect(within(panel.container).getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(within(settings.container).getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  it('keeps counts and offers Retry in both windows while sync runs in the background', async () => {
+    const settings = await renderSettings({ target: { pane: 'sharing' } }, ({ api }) => {
+      api.shareStatus.mockResolvedValue({ ...fixtures.shareStatus, to_sync: 3, waits: 2 });
+    });
+    const panel = await renderPopover();
+    panel.api.getSharePending.mockResolvedValue({ to_sync: 3, waits: 2 });
+    hide(); show(); await settle();
+    const background = { run_id: 4, phase: 'background' as const };
+    let reply!: (value: typeof background) => void;
+    settings.api.shareSync.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+    const header = within(settings.container.querySelector<HTMLElement>('.share-sync-header')!);
+    const row = within(panel.container.querySelector<HTMLElement>('.share-pending')!);
+    fireEvent.click(header.getByRole('button', { name: 'Sync user folders' }));
+    await settings.emit('onShareSyncStatus', { run_id: 4, phase: 'syncing' });
+    await settings.emit('onShareSyncStatus', background);
+    panel.sync(background);
+    for (const view of [header, row]) {
+      expect(view.getByText('Sync is still running in the background')).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    }
+    expect(header.getByText('3 changes to sync, 2 waiting')).toBeTruthy();
+    expect(row.getByText('3 to sync')).toBeTruthy();
+    expect(row.getByRole('button', { name: '2 waiting' })).toBeTruthy();
+    settings.api.shareSync.mockResolvedValueOnce({ run_id: 5, phase: 'failed', reason: 'Folders are busy' });
+    fireEvent.click(header.getByRole('button', { name: 'Retry' }));
+    await settle();
+    expect(settings.api.shareSync).toHaveBeenCalledTimes(2);
+    await act(async () => reply(background));
+    expect(header.getByText('Folders are busy')).toBeTruthy();
+    expect(header.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    panel.sync({ run_id: 4, phase: 'synced', pending: { to_sync: 0, waits: 0 } });
+    panel.sync(background); // a delayed command reply can follow the completion event
+    expect(row.getByText('Synced')).toBeTruthy();
+  });
+
+  it('shows the last count while a recent edit holds up the Sharing check', async () => {
+    const { api } = await renderSettings();
+    api.shareStatus.mockResolvedValue({ ...fixtures.shareStatus, check_complete: false, last_checked_at: 1000, to_sync: 2 });
+    fireEvent.click(nav('sharing')!);
+    await settle();
+    const header = document.querySelector('.share-sync-header')?.textContent;
+    expect(header).toContain('Check incomplete after a recent edit. Last completed check: 2 changes to sync, 2 waiting.');
+  });
+
   it('Sharing is off: banner with Copy enable command, which reads Copied for --copied-delay', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -224,8 +308,41 @@ describe('Sharing', () => {
       expect(announced()).toBe('Copied');
       await act(async () => { vi.advanceTimersByTime(cssTime('--copied-delay')); });
       expect(button.textContent).toBe('Copy enable command');
-      expect(document.getElementById('setting-share-watcher')?.getAttribute('aria-disabled')).toBe('true');
+      expect(screen.queryByRole('button', { name: 'Sync user folders' })).toBeNull();
+      expect(document.getElementById('setting-share-mcp')?.getAttribute('aria-disabled')).toBe('true');
     } finally { vi.useRealTimers(); }
+  });
+
+  it('announces the shared sync result and retries a partly applied or failed run', async () => {
+    const { api, emit } = await renderSettings({ target: { pane: 'sharing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sync user folders' }));
+    await emit('onShareSyncStatus', { run_id: 1, phase: 'syncing' });
+    fireEvent.click(screen.getByRole('button', { name: 'Syncing…' }));
+    expect(api.shareSync).toHaveBeenCalledTimes(1);
+    await emit('onShareSyncStatus', { run_id: 1, phase: 'partial', written: 2, failed: 1, pending: { to_sync: 1, waits: 0 } });
+    expect(announced()).toBe('2 changes synced, 1 failed');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(api.shareSync).toHaveBeenCalledTimes(2);
+    await emit('onShareSyncStatus', { run_id: 2, phase: 'failed', reason: 'Disk is full' });
+    expect(announced()).toBe("Couldn't sync. Disk is full");
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    await emit('onShareSyncStatus', { run_id: 3, phase: 'synced', pending: { to_sync: 1, waits: 2 } });
+    expect(announced()).toContain('2 waiting');
+    await emit('onShareSyncStatus', { run_id: 3, phase: 'idle' });
+    expect(screen.getByText('1 change to sync, 2 waiting')).toBeTruthy();
+    await emit('onShareSyncStatus', { run_id: 4, phase: 'synced', pending: { to_sync: null, waits: null, check_complete: false } });
+    expect(announced()).toContain('Check incomplete after a recent edit. No completed check yet.');
+  });
+
+  it('opens and focuses the existing waiting disclosure when the popover requests it', async () => {
+    const { emit } = await renderSettings({ target: { pane: 'sharing' } });
+    const details = document.querySelector<HTMLDetailsElement>('#sharing-waiting')!;
+    details.open = false;
+    fireEvent(details, new Event('toggle'));
+    await settle();
+    await emit('onSettingsTarget', { pane: 'sharing', waiting: true, open_id: 2 });
+    expect(details.open).toBe(true);
+    expect(document.activeElement).toBe(details.querySelector('summary'));
   });
 
   it('Needs your choice is open; the grid has switches for editable cells and copy buttons otherwise', async () => {

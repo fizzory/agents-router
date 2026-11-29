@@ -58,7 +58,7 @@ import tomllib
 from typing import Any
 
 from agents_router import fsutil, ui
-from agents_router.share import engine, mcp, providers
+from agents_router.share import engine, mcp, providers, report_completed
 from agents_router.share.state import State, share_dir
 
 KIND = "plugins"
@@ -449,7 +449,6 @@ class Plan:
     by_label: dict[str, providers.Provider] = field(default_factory=dict)  # the Claude Code and Codex folders
     holdings: dict[str, Holding] = field(default_factory=dict)
     other_clis: dict[str, str] = field(default_factory=dict)  # label -> cli of each folder agt installs no plugins in
-    later: set[str] = field(default_factory=set)  # labels whose installs wait for the next run
     removing: dict[str, set[str] | None] = field(default_factory=dict)  # id -> labels to uninstall it from (None: all)
 
     @property
@@ -460,7 +459,7 @@ class Plan:
 
     @property
     def writes(self) -> list[tuple[Entry, str]]:
-        return [(entry, label) for entry in self.entries for label in entry.writes if label not in self.later]
+        return [(entry, label) for entry in self.entries for label in entry.writes]
 
     @property
     def waiting(self) -> list[tuple[Entry, str]]:
@@ -496,9 +495,6 @@ class Plan:
         if self.writes:
             lines.append(f"Plugins: {len(self.writes)} to install ("
                          + ", ".join(f"{entry.name} in {label}" for entry, label in self.writes) + ").")
-        waiting = sorted({label for entry in self.entries for label in entry.writes if label in self.later})
-        if waiting:
-            lines.append(f"  Installs in {', '.join(waiting)} wait for the background watcher or `agt share sync`.")
         if self.pending:
             lines.append(f"Plugins: {', '.join(entry.name for entry in self.pending)} uninstalled where you installed "
                          "it; `agt share rm plugins/<id>` uninstalls agt's copies too.")
@@ -542,7 +538,7 @@ class Plan:
 
     def digest_content(self) -> list[Any]:
         return sorted([entry.id, entry.decision.action if entry.decision else "",
-                       sorted(label for label in entry.writes if label not in self.later), sorted(entry.asks),
+                       sorted(entry.writes), sorted(entry.asks),
                        sorted(entry.copies)] for entry in self.entries)
 
 
@@ -576,18 +572,16 @@ def _source_for(entry: Entry, cli: str, by_label: dict[str, providers.Provider])
     return next((label for label in on if by_label[label].cli == cli), on[0] if on else None)
 
 
-def build(included: list[providers.Provider], current: State, options: Any, approvals: dict[str, dict[str, str]],
-          *, later: frozenset[str] = frozenset()) -> Plan:
+def build(included: list[providers.Provider], current: State, options: Any, approvals: dict[str, dict[str, str]]) -> Plan:
     """The plugins in these folders and what a run does with each.
 
     `options` is the share plan's (picks); `approvals` holds your yes to a plugin that waits for your answer
-    (`id -> label -> signature`). Installs in the CLIs in `later` wait for the next run that allows them.
+    (`id -> label -> signature`).
     """
 
     native = [provider for provider in included if provider.cli in NATIVE]
     plan = Plan(by_label={provider.label: provider for provider in native},
-                other_clis={provider.label: provider.cli for provider in included if provider.cli not in NATIVE},
-                later={provider.label for provider in native if provider.cli in later})
+                other_clis={provider.label: provider.cli for provider in included if provider.cli not in NATIVE})
     entries: dict[str, Entry] = {}
     unreadable = set()
     for provider in native:
@@ -820,7 +814,7 @@ def _removing(plan: Plan, entry: Entry) -> list[str]:
 def counts(plan: Plan) -> tuple[int, int]:
     """How many installs and uninstalls `apply` runs."""
 
-    return (sum(len([label for label in entry.writes if label not in plan.later]) for entry in plan.entries
+    return (sum(len(entry.writes) for entry in plan.entries
                 if entry.id not in plan.removing or entry.decision is not None),
             sum(len(_removing(plan, entry)) for entry in plan.entries if entry.id in plan.removing))
 
@@ -847,7 +841,7 @@ def apply(plan: Plan, current: State, display: ui.Steps | None = None) -> list[W
                 ok, message = uninstall(entry.id, plan.by_label[label], display)
                 if display is not None:
                     display.finish(ok, ui.Span("muted", "-"))
-                results.append(Written(entry.id, label, plan.by_label[label].folder, "remove", ok, message))
+                results.append(report_completed(Written(entry.id, label, plan.by_label[label].folder, "remove", ok, message)))
             done += results
             if labels is None:
                 if all(result.ok for result in results):
@@ -871,7 +865,7 @@ def apply(plan: Plan, current: State, display: ui.Steps | None = None) -> list[W
                                 if label not in decision.stopped}
         elif decision.action == engine.WRITE:
             results = []
-            for label in [label for label in entry.writes if label not in plan.later]:
+            for label in entry.writes:
                 provider, source = plan.by_label[label], entry.copies[entry.sources[label]]
                 if display is not None:
                     display.start(entry.key, ui.muted(label))
@@ -880,7 +874,7 @@ def apply(plan: Plan, current: State, display: ui.Steps | None = None) -> list[W
                 if display is not None:
                     display.finish(ok)
                 message = f"installed from {source.marketplace}" if ok else lines[-1]
-                results.append(Written(entry.id, label, provider.folder, "copy", ok, message))
+                results.append(report_completed(Written(entry.id, label, provider.folder, "copy", ok, message)))
             done += results
             if not all(result.ok for result in results):
                 continue
@@ -916,14 +910,6 @@ def attention(plan: Plan) -> list[dict[str, Any]]:
         found.append({"id": f"unreadable:plugins:{problem.partition(':')[0]}", "kind": "unreadable", "item": "plugins",
                       "who": "action", "message": f"agt can't read plugins in {problem}", "fix": []})
     return found
-
-
-def watched_files(included: list[providers.Provider]) -> list[Path]:
-    """The files an install, an uninstall or turning a plugin on or off changes (Codex's `config.toml` is watched already)."""
-
-    return [path for provider in included if provider.cli == "claude"
-            for path in (provider.folder / "settings.json", provider.folder / "plugins" / "installed_plugins.json",
-                         provider.folder / "plugins" / "known_marketplaces.json")]
 
 
 # `agt share plugins apply`: install now, after you say yes -----------------------------------

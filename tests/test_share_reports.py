@@ -7,6 +7,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import helpers  # isolates the test process from user settings
 from test_share_items import ItemBase
 from test_share_plan import FLAGS
 
@@ -51,19 +52,10 @@ class ReportTests(ItemBase):
         out = self.enable()
         self.assertTrue(out.startswith("agt share enable  ✓ wrote 9 changes in 4 folders\n\n"
                                        "  + agents/dana                      claude-lab, codex, kiro\n"), out)
-        self.assertIn("\nSyncs on its own\n  The background watcher checks every minute", out)
-        self.assertIn("\n  In claude-lab and claude, agt also catches up at each session start and each save in Claude Code.\n", out)
+        self.assertIn("claude-lab: agt checks for changes at session start", out)
         self.assertTrue(out.endswith("\nNext: start a new session in a CLI to use what it got.\n"
                                      "Saved your answers in ~/.agt/settings.toml.\n"), out)
         self.assertNotIn("Syncs on its own", self.share("kinds", "add", "mcp"))  # nothing new runs on its own
-
-    def test_a_watcher_that_didn_t_start_shows_every_time(self):
-        self.enable()
-        failed = (False, "the background watcher didn't start: launchctl bootstrap failed (no)")
-        with patch.object(triggers, "install_watcher", return_value=failed):
-            out = self.share("kinds", "add", "mcp")
-        self.assertIn("\nSyncs on its own\n  The background watcher didn't start: launchctl bootstrap failed (no); "
-                      "`agt doctor --fix` tries again.\n", out)
 
     def test_a_pick_that_writes_nothing_says_it_saved(self):
         self.enable()
@@ -130,7 +122,7 @@ class ReportTests(ItemBase):
         self.enable()
         out = self.share("disable")
         self.assertTrue(out.startswith("agt share disable  ✓ off\n\n  Every copy stays as it is, and your answers stay in "
-                                       "~/.agt/settings.toml.\n  Removed the background watcher and agt's entries in "), out)
+                                       "~/.agt/settings.toml.\n  Removed agt's entries in "), out)
         self.assertTrue(out.endswith("\n  Turn it on again   agt share enable\n"), out)
         self.assertEqual(self.share("disable"), "agt share disable  already off\n\n  Turn it on again   agt share enable\n")
 

@@ -215,25 +215,36 @@ def _login(runtime_config, runtime, account: Account) -> int:
 # Setup -----------------------------------------------------------------------
 
 
-def _refresh_share_launcher(dry_run: bool) -> None:
+def _refresh_share_launcher(dry_run: bool, *, migrate: bool = True) -> None:
     """agt share's launcher follows agt when it moved (only once sharing set it up)."""
 
     if dry_run:
         return
     try:
-        from agents_router.share import triggers
+        from agents_router import settings_write
+        from agents_router.share import apply, settings, triggers, watch
 
-        triggers.refresh_launcher()
-    except OSError:
-        pass
+        if apply.in_worker():
+            return
+        if not migrate:
+            triggers.refresh_launcher()
+            return
+        with settings_write.locked():
+            triggers.refresh_launcher()
+            saved = settings.load()
+            found = triggers.refreshed(saved, watch.included_folders(saved) if saved.enabled else [])
+            for problem in found.problems:
+                print(f"agt share: {problem}", file=sys.stderr)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"agt share: {exc}", file=sys.stderr)
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
     from agents_router import setup_screen
 
-    code = setup_screen.run(args)  # the one screen, the agent's proposal, or --yes
+    code, accepted = setup_screen.run(args)  # the one screen, the agent's proposal, or --yes
     if code != -1:
-        _refresh_share_launcher(args.dry_run)
+        _refresh_share_launcher(args.dry_run, migrate=accepted)
         return code
     config = load_config()
     if args.statusline is not None:
@@ -246,7 +257,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         config, args.host or ["auto"], args.account, dry_run=False, claude_route=args.claude_route,
         claude_profiles=args.claude_profiles or "this",  # an agent without a terminal asks first: --dry-run --json
     )
-    _refresh_share_launcher(False)
+    _refresh_share_launcher(False, migrate=accepted)
     others = [item for item in report.claude if not item["selected"] and not setup.has_plugin(Path(item["folder"]))]
     if others and not args.claude_profiles:
         names = ", ".join(f"{item['name']} ({item['folder']})" for item in others)
@@ -291,20 +302,22 @@ def cmd_update(args: argparse.Namespace) -> int:
 
 
 def _share_doctor(fix: bool) -> list[str]:
-    """agt share's line: on or off, the watcher, the launcher and the state; `--fix` repairs what it can."""
+    """agt share's line: on or off, the launcher, session entries and the state; `--fix` repairs what it can."""
 
-    from agents_router.share import settings as share_settings, state as share_state, watch
+    from agents_router.share import apply, settings as share_settings, state as share_state, triggers, watch
 
+    if apply.in_worker():
+        return []
     try:
         saved = share_settings.load()
     except share_settings.SettingsError as exc:
         return [f"agt share: {exc}"]
     if not saved.enabled:
-        return ["agt share: off."]
+        return ["agt share: off.", *(watch.fix(saved) if fix else triggers.hard_link_problems(saved))]
     lines = [f"agt share: on for {', '.join(folder.label for folder in saved.folders)}."]
     if fix:
-        lines += [f"  Fixed: {line}" for line in watch.fix(saved)]
-    lines += [f"  {line}" for line in watch.health_lines(saved)]
+        lines += [f"  {line}" for line in watch.fix(saved)]
+    lines += [f"  {line}" for line in [*triggers.hard_link_problems(saved), *watch.entry_problems(saved)]]
     try:
         share_state.load()
     except share_state.StateError as exc:
@@ -990,7 +1003,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--model", help="Model for --live jobs (default: haiku for claude, the CLI's default otherwise).")
     doctor.add_argument("--cwd", default=os.getcwd())
     doctor.add_argument("--fix", action="store_true",
-                        help="Repair agt share: its state from the last good copy, the launcher, the watcher and its entries.")
+                        help="Repair agt share: its state from the last good copy, the launcher and its session entries.")
 
     for name, help_text in (("run", "Run a task and print the result."), ("start", "Start a task in the background.")):
         _job_arguments(sub.add_parser(name, help=help_text))

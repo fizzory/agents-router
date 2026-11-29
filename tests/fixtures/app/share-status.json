@@ -38,13 +38,29 @@
       ]
     }
   ],
-  "watcher": {
-    "installed": false,
-    "last_run_seconds": null,
-    "last_result": null,
-    "stopped": false,
-    "launcher_problem": null
-  },
+  "grouped_attention": [
+    {
+      "id": "conflict:agents/example",
+      "kind": "conflict",
+      "item": "agents/example",
+      "who": "choice",
+      "message": "example differs between claude, codex (the copies differ the first time agt sees them)",
+      "fix": [
+        "agt share resolve example"
+      ],
+      "folders": [
+        "claude",
+        "codex"
+      ],
+      "ids": [
+        "conflict:agents/example"
+      ],
+      "labels": []
+    }
+  ],
+  "to_sync": 0,
+  "waits": 1,
+  "check_complete": true,
   "instructions": null,
   "mcp": null,
   "hooks": null,

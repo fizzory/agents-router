@@ -33,20 +33,13 @@ WORKER_INSTRUCTIONS = (
 )
 
 
-def _share_summary() -> str:
-    """What agt share waits for, so a CLI without agt's session entry (Codex) hears it too."""
-
-    try:
-        from agents_router.share import watch
-
-        lines = watch.attention_lines(remember=False)
-    except Exception:
-        return ""
+def _share_summary(lines: list[str]) -> str:
     return ("\n\n" + "\n".join(lines) + " Tell the user, and offer the command.") if lines else ""
 
 
 class Server:
-    def __init__(self, write: Callable[[dict[str, Any]], None], worker_job: str | None = None) -> None:
+    def __init__(self, write: Callable[[dict[str, Any]], None], worker_job: str | None = None, share_summary=()) -> None:
+        self._share_summary = _share_summary(share_summary)
         self._write = write
         self._worker_job = worker_job
         self._client: str | None = None
@@ -80,7 +73,7 @@ class Server:
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "agents-router", "version": __version__},
-                "instructions": WORKER_INSTRUCTIONS if self._worker_job else INSTRUCTIONS + _share_summary(),
+                "instructions": WORKER_INSTRUCTIONS if self._worker_job else INSTRUCTIONS + self._share_summary,
             }
         if method == "ping":
             return {}
@@ -119,7 +112,7 @@ class _RpcError(Exception):
         self.code = code
 
 
-def serve(stdin=None, stdout=None, worker_job: str | None = None) -> None:
+def serve(stdin=None, stdout=None, worker_job: str | None = None, share_summary=()) -> None:
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
     lock = threading.Lock()
@@ -130,7 +123,7 @@ def serve(stdin=None, stdout=None, worker_job: str | None = None) -> None:
             stdout.write(data)
             stdout.flush()
 
-    server = Server(write, worker_job)
+    server = Server(write, worker_job, share_summary)
     threads: list[threading.Thread] = []
     for raw in stdin:
         line = raw.strip()
@@ -153,7 +146,6 @@ def serve(stdin=None, stdout=None, worker_job: str | None = None) -> None:
 
 
 def main(worker_job: str | None = None) -> int:
-    if worker_job is None:
-        tools.startup()
-    serve(worker_job=worker_job)
+    summary = tools.startup() if worker_job is None else []
+    serve(worker_job=worker_job, share_summary=summary)
     return 0

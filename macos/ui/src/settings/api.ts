@@ -1,3 +1,4 @@
+import type { ShareSyncStatus } from '../shared/shareSync';
 import type { AccountCheck } from '../shared/types';
 // The Settings window's slice of tauri.js (the only window.__TAURI__ boundary).
 // main.tsx passes the real adapter; tests pass a fake with the same shape.
@@ -26,8 +27,8 @@ export interface ConfigRow {
   levels: Partial<Record<Level, LevelValue>>;
 }
 export interface ConfigShow { workspace?: string | null; files: { level: string; file: string; exists: boolean }[]; error?: unknown; settings: ConfigRow[] }
-export type RefreshKind = 'config' | 'share' | 'activity' | 'focus' | 'timer';
-export interface SettingsTarget { open_id?: number; pane?: string; runtime?: string | null; account?: string | null; key?: string; level?: Level; workspace?: string | null; preserveSearch?: boolean }
+export type RefreshKind = 'config' | 'share' | 'activity' | 'focus' | 'restore' | 'timer';
+export interface SettingsTarget { became_visible?: boolean; open_id?: number; pane?: string; runtime?: string | null; account?: string | null; key?: string; level?: Level; workspace?: string | null; preserveSearch?: boolean; waiting?: boolean }
 export interface InstallStatus {
   dialog: string | null;
   message?: string | null;
@@ -60,7 +61,10 @@ export interface SettingsApi {
   accountsLogin: Call<[runtime: string, account: string], LoginResult>;
   accountsAdd: Call<[runtime: string, account: string]>;
   shareList: Call;
-  shareStatus: Call;
+  shareStatus: Call<[recordCheck?: boolean]>;
+  shareSync: Call<[], ShareSyncStatus>;
+  getShareSyncStatus: Call<[], ShareSyncStatus>;
+  onShareSyncStatus: Listen<ShareSyncStatus>;
   shareKind: Call<[kind: string, enabled: boolean]>;
   sharePick: Call<[item: string, label: string, included: boolean]>;
   activityLog: Call;

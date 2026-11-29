@@ -1,405 +1,62 @@
-"""agt share's background runs: the watcher, the session and save entries, and the catch-up when an MCP server starts.
-
-Every background run is a sync from your saved settings that never waits for
-the lock: when another run holds it, this one leaves the work to the next.
-It skips the whole run when nothing moved: the signature of the folders
-(nanosecond mtimes, sizes and inodes of every entry, following linked skill
-folders, plus your settings file) is taken holding the lock before planning,
-and saved only after a run with no edit still in progress and nothing that
-failed. agt's own writes then change the signature once more, so the next
-run plans again, finds nothing to do, and saves it.
-
-- `share watch --once` (the LaunchAgent, every 60 s): a run, then the
-  heartbeat (`state/share/heartbeat.json`), then a macOS notification for new
-  urgent items (conflicts, deletes waiting, a frozen folder, a failing write, a
-  plugin waiting for your answer), at most once an hour, unless `notify = false`.
-- `share session` (SessionStart in Claude, and in Codex when you turn it on):
-  restarts a stopped watcher, catches up for up to 3 s (the rest goes on in
-  the background), and prints one line when there's something to say: what
-  arrived in this folder since your last session there, and what waits for
-  you. Nothing at all otherwise.
-- `share saved` (PostToolUse on Write|Edit|MultiEdit in Claude): a save inside
-  a shared folder starts a background run, so it spreads within seconds.
-- An MCP server start (`tools.startup`) refreshes the launcher when agt moved
-  and starts a background run when something moved.
-
-None of them runs inside agt's workers, writes to stdout except the session's
-line, or fails the session that runs it.
-"""
+"""Session checks and cached MCP notices. Only explicit share commands write shared items."""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
+import contextlib
 import json
 import os
-import re
 from pathlib import Path
+import re
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
-import tomllib
 from typing import Any
 
-from agents_router import fsutil, synclog
-from agents_router.config import load_config
-from agents_router.share import apply, attention, engine, exclude, providers, scope, settings, state, triggers
-from agents_router.share import plan as planner
+from agents_router import fsutil, settings_write, synclog
+from agents_router.config import Config, load_config
+from agents_router.share import apply, attention, pending, providers, scope, settings, state, triggers
 
-STALE_AFTER = 600  # a watcher that hasn't run for 10 minutes is stopped
-NOTIFY_EVERY = 3600
 SESSION_BUDGET = 3.0
-URGENT = ("conflict", "delete", "frozen", "failing", "plugin")
 ARRIVED = ("copy", "link", "update", "relink", "rename", "rename-folder", "rename-link")
-TRIGGERS = ("command", "watcher", "session", "save", "mcp-start")
 
 
-def signature_path() -> Path:
-    return state.share_dir() / "signature.json"
-
-
-def heartbeat_path() -> Path:
-    return scope.share_root() / "heartbeat.json"
-
-
-def good_settings_path() -> Path:
-    return scope.share_root() / "settings.good.toml"
-
-
-# What moved ------------------------------------------------------------------------
-
-
-def signature(included: list[providers.Provider], extra: list[Path] | None = None) -> str:
-    """A digest of every shared folder's entries, the skill folders they link to, and `extra` files."""
-
-    digest = hashlib.sha256()
-    seen: set[str] = set()
-
-    def add(path: Path | str) -> None:
-        digest.update(f"{path}\0{fsutil.stat_signature(Path(path))}\n".encode("utf-8", "surrogateescape"))
-
-    for path in extra or []:
-        if Path(path).name == ".claude.json":
-            from agents_router.share import mcp
-
-            digest.update(f"{path}\0{mcp.fingerprint(Path(path))}\n".encode("utf-8", "surrogateescape"))
-        else:
-            add(path)
-    for provider in included:
-        if provider.cli == "codex":
-            add(provider.folder / "config.toml")  # skills it disables are left out
-        for kind, locations in sorted(provider.locations.items()):
-            for location in locations:
-                add(location.path)
-                try:
-                    entries = sorted(location.path.iterdir())
-                except OSError:
-                    continue
-                for entry in entries:
-                    if entry.name.startswith(".") or (kind == "skills" and entry.name in exclude.NOT_SHARED_SKILLS):
-                        continue  # Claude Code rewrites skills/synced's manifest often, and agt never shares it
-                    add(entry)
-                    real = os.path.realpath(entry)
-                    if real != str(entry):
-                        add(real)
-                    if kind != "skills" or real in seen or not os.path.isdir(real):
-                        continue
-                    seen.add(real)
-                    for folder, dirs, files in os.walk(real):
-                        dirs[:] = sorted(name for name in dirs if not name.startswith("."))
-                        for name in [*dirs, *sorted(files)]:
-                            if not name.startswith("."):
-                                add(os.path.join(folder, name))
-    return digest.hexdigest()
-
-
-def saved_signature() -> str | None:
-    data = fsutil.read_json(signature_path(), {})
-    return data.get("signature") if isinstance(data, dict) else None
-
-
-def _save_signature(value: str) -> None:
-    fsutil.make_private_dir(signature_path().parent)
-    fsutil.write_json(signature_path(), {"signature": value, "time": time.time()})
-
-
-def _load() -> settings.Settings | None:
-    """Your share settings; a bad value keeps the last good ones (and is logged once)."""
-
-    try:
-        saved = settings.load()
-    except settings.SettingsError as exc:
-        synclog.refused(exc, None)
-        try:
-            text = good_settings_path().read_text(encoding="utf-8")
-            return settings.parse(tomllib.loads(text).get("share", {}), good_settings_path())
-        except (OSError, ValueError, settings.SettingsError):
-            return None
-    rendered = settings.render(saved)
-    try:
-        current = good_settings_path().read_text(encoding="utf-8")
-    except OSError:
-        current = None
-    if current != rendered and saved.enabled:
-        fsutil.make_private_dir(good_settings_path().parent)
-        fsutil.write_text(good_settings_path(), rendered)
-    return saved
-
-
-def included_folders(saved: settings.Settings) -> list[providers.Provider]:
-    from agents_router.share import commands
-
-    return commands._folders(load_config(), None, False, saved)[1]
-
-
-def watched_files(saved: settings.Settings, included: list[providers.Provider]) -> list[Path]:
-    """Files whose change starts a run besides the folders: your settings (and a repo's), the instruction files
-    (in a repo, its `AGENTS.md` and `CLAUDE.md`), and the MCP server, hook and plugin files (for `.claude.json`,
-    only its servers count: Claude rewrites it all the time)."""
-
-    from agents_router.share import hooks, instructions, mcp, plugins
-
-    current = scope.current()
-    with scope.use(scope.USER):
-        files = [settings.path()]
-    if current.project:
-        return [*files, current.settings_file,
-                *(instructions.import_watched(current.root) if saved.instructions != "off" else [])]
-    return [*files, *(instructions.signature_files(included) if saved.instructions != "off" else []),
-            *(mcp.watched_files(included) if saved.mcp else []), *(hooks.watched_files(included) if saved.hooks else []),
-            *(plugins.watched_files(included) if saved.plugins or saved.plugin_parts else [])]
-
-
-def repo_scopes(saved: settings.Settings) -> list[scope.Scope]:
-    """The listed repos (and their worktrees) a background run covers."""
-
-    if not saved.enabled:
-        return []
-    return scope.scopes(worktrees_join=saved.worktrees == "auto")
-
-
-def _repo_settings(target: scope.Scope) -> settings.Settings | None:
-    try:
-        return settings.load()
-    except settings.SettingsError:
-        if scope.busy(target.root):
-            return None  # a merge can leave conflict markers in .agt/settings.toml
-        raise
-
-
-def _moved(included: list[providers.Provider], extra: list[Path], if_stale: bool = True) -> bool:
-    return not (if_stale and signature(included, extra) == saved_signature())
-
-
-def _merging() -> bool:
-    """The current repo is mid-merge (a git call): its edits wait. Your user folders never do."""
-
-    root = scope.current().root
-    return root is not None and scope.busy(root)
-
-
-def _needs_sync(included: list[providers.Provider], extra: list[Path], if_stale: bool = True) -> bool:
-    return _moved(included, extra, if_stale) and not _merging()
-
-
-def stale(saved: settings.Settings, included: list[providers.Provider] | None = None) -> bool:
-    """Whether anything moved since the last background sync: in your user folders or in a listed repo."""
-
-    included = included_folders(saved) if included is None else included
-    if _needs_sync(included, watched_files(saved, included)):
-        return True
-    for target in repo_scopes(saved):
-        with scope.use(target):
-            inner = _repo_settings(target)
-            if inner is None:
-                continue
-            mine = included_folders(inner)
-            if _needs_sync(mine, watched_files(inner, mine)):
-                return True
-    return False
-
-
-# One background run ------------------------------------------------------------------
-
-
-def background_sync(trigger: str, *, if_stale: bool = True) -> tuple[str, list[str]]:
-    """Take settings.lock before apply.lock, without waiting in a hook or watcher."""
-    from agents_router import settings_write
-
-    if apply.in_worker():
-        return "inside an agt worker", []
-    try:
-        with settings_write.locked(timeout=0):
-            return _background_sync(trigger, if_stale=if_stale)
-    except TimeoutError:
-        return "another run had the settings", []
-
-
-def _background_sync(trigger: str, *, if_stale: bool = True) -> tuple[str, list[str]]:
-    """A sync of your user folders and every listed repo that never waits for a lock. Returns what happened and what it wrote."""
-
-    if apply.in_worker():
-        return "inside an agt worker", []
-    saved = _load()
-    if saved is None:
-        return "the share settings can't be read", []
-    if not saved.enabled:
-        return "sharing is off", []
-    outcome, written = _scope_sync(saved, trigger, if_stale)
-    for target in repo_scopes(saved):
-        with scope.use(target):
-            try:
-                inner = _repo_settings(target)
-                if inner is None:
-                    continue
-                inner_outcome, inner_written = _scope_sync(inner, trigger, if_stale)
-            except settings.SettingsError as exc:
-                inner_outcome, inner_written = f"stopped: {exc}", []
-        if inner_outcome != "nothing moved":
-            outcome += f"; {target.name}: {inner_outcome}"
-        written += [name for name in inner_written if name not in written]
-    return outcome, written
-
-
-def _scope_sync(saved: settings.Settings, trigger: str, if_stale: bool) -> tuple[str, list[str]]:
-    """One scope's background sync (your user folders, or the repo `scope.use()` set)."""
+def included_folders(saved: settings.Settings, config: Config | None = None) -> list[providers.Provider]:
+    """The included folders without item counts. Reuse the run's config across scopes."""
 
     from agents_router.share import commands
 
-    included = included_folders(saved)
-    extra = watched_files(saved, included)
-    if not _moved(included, extra, if_stale):
-        return "nothing moved", []
-    # A scope with no folder shares never saves a signature: answer before the git check, or it runs every tick.
-    if not included:
-        return "no folder shares", []
-    if _merging():
-        return "nothing moved", []
-    args = argparse.Namespace(json=False, dry_run=False, trigger=trigger)
-    try:
-        with apply.lock([provider.folder for provider in included], timeout=0):
-            moved = signature(included, extra)
-            if if_stale and moved == saved_signature():
-                return "nothing moved", []
-            current = state.load()
-            replayed = apply.replay(current)
-            run_id, parts = commands._parts_run(saved, included, trigger)
-            plan = commands._plan(args, current, saved, parts=parts)
-            if any(item.decision.reason == "saved less than 3 s ago" for item in plan.waiting):
-                time.sleep(planner.FRESH_SECONDS)
-                plan = commands._plan(args, current, saved, parts=parts)
-            result = apply.apply(plan, current, command="agt share sync", trigger=trigger, run=run_id,
-                                 prior=commands._part_outcomes(parts))
-            result.replayed = replayed
-            commands._after_renames(args, saved, current, result)
-            commands._remember(plan, current, result)
-            # A plugin build left to the next run (a session start or a save builds none) keeps the signature
-            # unsaved, so the watcher still sees that something moved.
-            settled = not result.failed and not (parts is not None and parts.deferred) and not any(
-                item.decision.action == engine.WAIT and item.decision.reason == "saved less than 3 s ago"
-                for item in plan.waiting)
-            if settled:
-                _save_signature(moved)
-    except apply.Busy:
-        return "another run had the folders", []
-    except state.StateError as exc:
-        return f"stopped: {exc}", []
-    written = sorted({outcome.name for outcome in result.written})
-    if result.failed:
-        return f"wrote {len(result.written)}, {len(result.failed)} failed", written
-    return (f"wrote {len(result.written)}" if result.written else "nothing to write"), written
+    return commands._folders(load_config() if config is None else config, None, False, saved, counts=False)[1]
 
 
-def sync_command(args: argparse.Namespace) -> int:
-    """`agt share sync --if-stale / --quiet / --trigger`: one background run."""
-
-    trigger = args.trigger if args.trigger in TRIGGERS else "command"
-    try:
-        outcome, written = background_sync(trigger, if_stale=args.if_stale)
-    except Exception as exc:  # a background run reports, never raises
-        print(f"agt share sync ({trigger}): {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
-    if not args.quiet:
-        print(f"agt share sync: {outcome}" + (f" ({', '.join(written)})" if written else ""))
-    return 0
-
-
-# The watcher -------------------------------------------------------------------------
-
-
-def run_once() -> int:
-    """The LaunchAgent's run: a background sync, the heartbeat, then notifications."""
-
-    try:
-        outcome, _ = background_sync("watcher")
-    except Exception as exc:
-        outcome = f"error: {type(exc).__name__}: {exc}"
-        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} agt share watch: {outcome}", file=sys.stderr)
-    fsutil.make_private_dir(heartbeat_path().parent)
-    fsutil.write_json(heartbeat_path(), {"time": time.time(), "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                                         "result": outcome, "pid": os.getpid()})
-    try:
-        saved = _load()
-        if saved is not None and saved.enabled:
-            notify(saved)
-    except Exception as exc:
-        print(f"agt share watch: notification failed: {exc}", file=sys.stderr)
-    return 0
-
-
-def health() -> dict[str, Any]:
-    """The watcher as files show it: installed, its last run, whether it stopped, and the launcher."""
-
-    installed = triggers.plist_path().exists()
-    beat = fsutil.read_json(heartbeat_path(), {}) or {}
-    last = beat.get("time") if isinstance(beat, dict) else None
-    age = time.time() - last if isinstance(last, (int, float)) else None
-    if age is None and installed:
-        since = time.time() - triggers.plist_path().stat().st_mtime
-        stopped = since > STALE_AFTER
-    else:
-        stopped = installed and age is not None and age > STALE_AFTER
-    launcher = triggers.launcher_problem() if installed or triggers.launcher_path().exists() else None
-    return {"installed": installed, "last_run_seconds": round(age) if age is not None else None,
-            "last_result": beat.get("result") if isinstance(beat, dict) else None, "stopped": stopped,
-            "launcher_problem": launcher}
-
-
-def _ago(seconds: float) -> str:
-    return f"{int(seconds)} s ago" if seconds < 120 else f"{int(seconds // 60)} min ago" if seconds < 7200 \
-        else f"{int(seconds // 3600)} h ago"
-
-
-def health_lines(saved: settings.Settings, *, check_loaded: bool = True) -> list[str]:
-    """The watcher, the launcher and the hook entries, for `status` and `doctor`."""
-
-    if not saved.enabled:
-        return []
-    found = health()
+def entry_problems(saved: settings.Settings) -> list[str]:
     lines = []
-    if not saved.watcher:
-        lines.append("Watcher: off (`watcher = false`); sessions and saves still catch up.")
-    elif triggers.watcher_supported():
-        lines.append(f"Watcher: none: {triggers.watcher_supported()}.")
-    elif not found["installed"]:
-        lines.append("Watcher: not installed. An agent can do it: `agt doctor --fix`.")
-    elif found["stopped"]:
-        when = f"its last run was {_ago(found['last_run_seconds'])}" if found["last_run_seconds"] is not None \
-            else "it hasn't run yet"
-        lines.append(f"Watcher stopped: {when}. An agent can do it: `agt doctor --fix`.")
-    else:
-        running = "" if not check_loaded or triggers.loaded() else " (launchd doesn't list it; `agt doctor --fix` loads it)"
-        last = f"last run {_ago(found['last_run_seconds'])}: {found['last_result']}" if found["last_run_seconds"] is not None \
-            else "no run yet"
-        lines.append(f"Watcher: on, {last}{running}.")
-    if found["launcher_problem"]:
-        lines.append(f"Launcher: {found['launcher_problem']}. An agent can do it: `agt doctor --fix`.")
+    problem = triggers.launcher_problem()
+    if problem:
+        lines.append(f"Launcher: {problem}. Run `agt doctor --fix`.")
+    for folder in saved.folders:
+        path = triggers._hooks_file(folder.cli, folder.path)
+        if os.name == "nt" or path is None or (folder.cli == "codex" and not saved.codex_session):
+            continue
+        try:
+            data, _ = triggers._read_json(path)
+            actual = data.get("hooks", {})
+            if triggers._with_ours(actual, triggers.session_entries(folder.label)) == actual:
+                continue
+        except triggers.TriggerError:
+            pass
+        lines.append(f"Session entry in {folder.label} needs repair. Run `agt doctor --fix`.")
     return lines
 
 
 def fix(saved: settings.Settings) -> list[str]:
-    """`agt doctor --fix` for sharing: put back a damaged state, rewrite the launcher, reinstall the watcher and entries."""
+    """`agt doctor --fix` for sharing: restore damaged state and reconcile the launcher and session entries."""
 
+    if apply.in_worker():
+        return []
     lines = []
     try:
         state.load()
@@ -410,89 +67,12 @@ def fix(saved: settings.Settings) -> list[str]:
             lines.append(f"Put back agt share's state from {previous.name}.")
         else:
             lines.append("agt share's state is damaged and there's no earlier copy; `agt share enable` starts it again.")
-    if saved.enabled:
-        triggers.write_launcher()
-        lines += triggers.refresh(saved, included_folders(saved))
-    return lines
-
-
-# Notifications -------------------------------------------------------------------------
-
-
-def _summary(entries: list[dict[str, Any]]) -> str:
-    counts: dict[str, int] = {}
-    for entry in entries:
-        counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
-    words = {"conflict": ("conflict", "conflicts"), "delete": ("item waiting to be deleted", "items waiting to be deleted"),
-             "frozen": ("frozen folder", "frozen folders"), "failing": ("write that keeps failing", "writes that keep failing"),
-             "plugin": ("plugin waiting for your answer", "plugins waiting for your answer")}
-    parts = [f"{count} {words[kind][count != 1]}" for kind, count in counts.items() if kind in words]
-    return "agt share needs you: " + ", ".join(parts) + ". `agt share status` shows them."
-
-
-def notify(saved: settings.Settings) -> bool:
-    """A macOS notification for urgent items agt hasn't told you about, at most once an hour. Returns whether it posted."""
-
-    command = triggers._notifier()
-    if not saved.notify or not command:
-        return False
-    urgent = [entry for entry in attention.load() if entry.get("kind") in URGENT]
-    location = scope.share_root() / "notified.json"
-    data = fsutil.read_json(location, {}) or {}
-    told = set(data.get("ids") or [])
-    ids = sorted(entry["id"] for entry in urgent)
-    new = [entry for entry in urgent if entry["id"] not in told]
-    if not new or time.time() - (data.get("time") or 0) < NOTIFY_EVERY:
-        if not new and ids != sorted(told):
-            fsutil.write_json(location, {"ids": ids, "time": data.get("time") or 0})  # forget what's resolved
-        return False
-    script = f"display notification {json.dumps(_summary(urgent), ensure_ascii=False)} with title \"agt share\""
     try:
-        subprocess.run([*command, "-e", script], capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    fsutil.make_private_dir(location.parent)
-    fsutil.write_json(location, {"ids": ids, "time": time.time()})
-    return True
-
-
-# Starting a background run -----------------------------------------------------------
-
-
-def spawn(args: list[str]) -> int | None:
-    """Start `agt <args>` in the background through the launcher. Returns its PID (None when recorded for a test)."""
-
-    record = os.environ.get("AGT_SPAWN_RECORD")
-    if record:
-        with open(record, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(args) + "\n")
-        return None
-    launcher = triggers.launcher_path()
-    if launcher.exists() and os.name != "nt":
-        argv, env = ["/bin/sh", str(launcher), *args], None
-    else:
-        package = str(Path(__file__).resolve().parents[2])
-        argv = [fsutil.python_executable(), "-m", "agents_router", *args]
-        env = {**os.environ, "PYTHONPATH": package}
-    fsutil.make_private_dir(triggers.log_path().parent)
-    return fsutil.spawn_detached(argv, triggers.log_path(), env)
-
-
-def _wait(pid: int | None, seconds: float) -> bool:
-    """Whether the background run finished within `seconds`."""
-
-    if pid is None:
-        return True
-    process = next((process for process in fsutil._SPAWNED if process.pid == pid), None)
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if process is None or process.poll() is not None:
-            return True
-        time.sleep(0.05)
-    return False
-
-
-# The hook entries -------------------------------------------------------------------
+        with settings_write.locked():
+            lines += triggers.refresh(saved, included_folders(saved) if saved.enabled else [])
+    except (OSError, triggers.TriggerError) as exc:
+        lines.append(f"Sharing needs repair: {exc}.")
+    return lines
 
 
 def _newest_run() -> str | None:
@@ -523,6 +103,8 @@ def _session_line(entry: dict) -> str:
     """One thing that waits, as plain text with the command status shows first. A failure's error is long, so it
     points to `status` instead: a failed install has several fixes there, a failed write has none to run."""
 
+    if entry["kind"] == "new":
+        return f"agt share: {entry['message']}: `{entry['fix'][0]}`."
     if entry["kind"] == "failing" and entry.get("why"):
         return f"agt share: {entry['message'].removesuffix(': ' + entry['why'])}; `agt share status` shows what to run."
     if entry["kind"] == "failing":
@@ -535,74 +117,251 @@ def _session_line(entry: dict) -> str:
     return f"agt share: {entry['message']}" + (f"; `{fixes[0]}`" if fixes else "") + "."
 
 
-def attention_lines(limit: int = 3, *, remember: bool = True) -> list[str]:
-    """What waits for you, one line each with the command that fixes it.
-
-    For a session (`remember`): only items not shown in the last day, which are then marked shown. Without it
-    (agt's MCP server instructions, which nobody sees as a message), every waiting item.
-    """
-
-    try:
+def attention_lines(limit: int = 3, *, found: list[dict] | None = None, shown: dict | None = None) -> list[str]:
+    if found is None:
         if not settings.load().enabled:
             return []
-    except settings.SettingsError:
-        return []
-    location = scope.share_root() / "shown.json"
-    shown = fsutil.read_json(location, {}) or {}
+        found = _cached_waits(scope.current())
     now = time.time()
-    # A plugin waiting in two CLIs is one line; it shows again when any of its folders is due.
-    waiting = [entry for entry in attention.grouped(attention.load()) if entry.get("who") in ("choice", "action")
-               and (not remember or now - min(shown.get(key) or 0 for key in entry["ids"]) >= SHOWN_AGAIN)]
+    waiting = [entry for entry in found if entry.get("who") in ("choice", "action")
+               and (shown is None or now - min(shown.get(k, 0) for k in entry["ids"]) >= SHOWN_AGAIN)]
     lines = [_session_line(entry) for entry in waiting[:limit]]
     if len(waiting) > limit:
         lines.append(f"agt share: {len(waiting) - limit} more; `agt share status` lists them.")
-    if remember and waiting:
-        current = {entry.get("id") for entry in attention.load()}
-        kept = {key: value for key, value in shown.items() if key in current}  # resolved items are forgotten
-        kept.update({key: now for entry in waiting for key in entry["ids"]})
-        fsutil.make_private_dir(location.parent)
-        fsutil.write_json(location, kept)
+    if shown is not None:
+        kept = {k: shown[k] for entry in found for k in entry["ids"] if k in shown}
+        shown.clear()
+        shown.update(kept)
+        shown.update({k: now for entry in waiting for k in entry["ids"]})
     return lines
 
 
-def session(label: str | None, stdin_text: str, event: str = "SessionStart") -> str | None:
-    """The session entry's output: one JSON line when there's something to say, else None."""
+def _cached_waits(target: scope.Scope) -> list[dict]:
+    record = pending.load().get("scopes", {}).get(pending.key(target))
+    if record is not None:
+        return record["attention"]
+    with scope.use(target):
+        return attention.grouped(attention.load())
 
+
+class _Expired(BaseException):
+    """A startup cancellation must escape helpers that recover from I/O errors."""
+
+
+class _Budget:
+    def __init__(self, end):
+        self.end = end
+        self.alarm = False
+
+    def check(self):
+        if time.monotonic() >= self.end:
+            raise _Expired
+
+    @contextlib.contextmanager
+    def child_timeout(self):
+        # wait() owns the same deadline while a subprocess exists. An asynchronous
+        # alarm in Popen or its kill/wait cleanup could otherwise abandon that subprocess.
+        if self.alarm:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        try:
+            self.check()
+            yield
+        finally:
+            if self.alarm:
+                self.check()
+                signal.setitimer(signal.ITIMER_REAL, max(0.000001, self.end - time.monotonic()))
+
+
+def _check(saved, config, folders, budget):
+    from agents_router.share import commands
+
+    current = state.load()
+    budget.check()
+    plan = commands._plan(argparse.Namespace(), current, saved, config=config, folders=folders)
+    budget.check()
+    return attention.summary(plan, current).cached()
+
+
+def _checkout(cwd, saved):
+    top = scope.toplevel(cwd) if cwd else None
+    target = scope.current_checkout(top, worktrees_join=saved.worktrees == "auto") if top else None
+    return target, top if top and not target and scope.has_items(top) else None
+
+
+def _scan(cwd, budget):
+    from agents_router.share import commands
+
+    saved = settings.load()
+    if not saved.enabled:
+        return None
+    config = load_config(cached_only=True)
+    target, unlisted = _checkout(cwd, saved)
+    records = []
+    for current in [scope.USER, *([target] if target else [])]:
+        budget.check()
+        if current.project and scope.busy(current.root):
+            return None
+        with scope.use(current):
+            inner = settings.load(user=saved) if current.project else saved
+            folders = commands._folders(config, None, False, inner, counts=False)
+            with apply.lock([p.folder for p in folders[1]], timeout=0):
+                records.append([current.root, current.main, _check(inner, config, folders, budget)])
+    if target and scope.busy(target.root):
+        return None
+    return {"records": records, "unlisted": unlisted}
+
+
+def _child(mode, budget, args):
+    """Isolate blocking reads. Reap the planner (and Git) before releasing the startup caller."""
+    program = ("import sys; sys.path.insert(0, sys.argv[1]); "
+               "from agents_router.share.watch import _child_main; _child_main()")
+    cmd = [sys.executable, "-I", "-c", program, str(Path(__file__).parents[2]), mode,
+           str(budget.end), json.dumps(args, default=str)]
+    env = {**os.environ, "TMPDIR": tempfile.gettempdir(), "TMP": tempfile.gettempdir()}
+    # Avoid blocking the planner on a full stdout pipe while waiting.
+    with tempfile.TemporaryFile() as reply:
+        options = dict(stdin=subprocess.DEVNULL, stdout=reply, stderr=subprocess.DEVNULL, env=env)
+        with budget.child_timeout():
+            managed = (fsutil.worker_process(cmd, **options) if os.name == "nt"
+                       else subprocess.Popen(cmd, start_new_session=True, **options))
+            with managed as process:
+                try:
+                    process.wait(timeout=max(0, budget.end - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    pass
+                finally:
+                    if os.name == "posix" and process.returncode is None:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                    # Popen reaps the leader. On Windows worker_process closes the job
+                    # object and waits for every descendant, even if Git outlived it.
+        reply.seek(0)
+        out = reply.read()
+    return json.loads(out) if process.returncode == 0 and out else None
+
+
+def _child_main():
+    mode, end, arguments = sys.argv[2:]
+    if mode == "retention":
+        from agents_router.tools import clean_old_jobs
+
+        clean_old_jobs()
+    elif mode == "scan":
+        cwd = json.loads(arguments)["cwd"]
+        print(json.dumps(_scan(Path(cwd), _Budget(float(end))), default=str))
+
+
+def _startup_enabled():
+    if triggers.plist_path().exists():
+        with contextlib.suppress(OSError, triggers.TriggerError):
+            triggers._retire_watcher()
+    if settings.load().enabled:
+        return True
+    cached = pending.load().get("scopes", {})
+    if any(row["to_sync"] or row["waits"] for row in cached.values()):
+        with settings_write.locked(timeout=0):
+            if settings.load().enabled:
+                return True
+            pending.invalidate()
+    return False
+
+
+def _session_check(cwd, label, event, budget):
+    budget.check()
+    started = time.time_ns()
+    if not _startup_enabled():
+        return None
+    scanned = _child("scan", budget, {"cwd": cwd})
+    if not scanned:
+        return None
+    records = {scope.Scope(Path(root) if root else None, Path(main) if main else None): record
+               for root, main, record in scanned["records"]}
+    unlisted = Path(scanned["unlisted"]) if scanned["unlisted"] else None
+
+    def finish(effective, due, data):
+        return _session_output(effective, unlisted, due, label, event, data)
+
+    return pending.record(started, records, notify=True, timeout=0, budget=budget, finish=finish)
+
+
+def _bounded_check(cwd, label, event):
+    budget = _Budget(time.monotonic() + SESSION_BUDGET)
+    try:
+        # Interrupt the hook's own reads on platforms with a free main-thread timer.
+        # Else the child wait enforces the scan deadline, and record checks before publication.
+        if (SESSION_BUDGET > 0 and hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+                and signal.getitimer(signal.ITIMER_REAL) == (0, 0)):
+            def expired(signum, frame):
+                raise _Expired
+            previous = signal.signal(signal.SIGALRM, expired)
+            budget.alarm = True
+            try:
+                signal.setitimer(signal.ITIMER_REAL, SESSION_BUDGET)
+                return _session_check(cwd, label, event, budget)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous)
+        return _session_check(cwd, label, event, budget)
+    except (_Expired, OSError, ValueError, RuntimeError):
+        return None
+
+
+def _unlisted_repo(top: Path, data: dict) -> list[str]:
+    """A hint for a checkout that the current-checkout lookup found to be unlisted."""
+
+    if "hinted" not in data:
+        data["hinted"] = fsutil.read_json(scope.share_root() / "hinted.json", []) or []
+    hinted = data["hinted"]
+    real = os.path.realpath(top)
+    if real in hinted:
+        return []
+    hinted.append(real)
+    return [f"agt share: {scope._short(top)} has its own agents or skills, and this repo isn't shared: `agt share repo add .` "
+            "shares them between your CLIs."]
+
+
+def session(label: str | None, stdin_text: str, event: str = "SessionStart") -> str | None:
     if apply.in_worker():
         return None
     try:
-        saved = settings.load()
-    except settings.SettingsError:
-        return None
-    if not saved.enabled:
-        return None
+        cwd = json.loads(stdin_text or "{}").get("cwd")
+    except (ValueError, AttributeError):
+        cwd = None
+    return _bounded_check(Path(cwd) if isinstance(cwd, str) and cwd else Path("."), label, event)
+
+
+def _session_output(records, unlisted, due, label, event, data):
     lines = []
-    found = health()
-    if saved.watcher and found["installed"] and found["stopped"] and not triggers.restart_watcher():
-        lines.append("agt share's background watcher stopped and couldn't restart; `agt doctor --fix` reinstalls it.")
-    included = included_folders(saved)
-    caught_up = True
-    if included and stale(saved, included):
-        pid = spawn(["share", "sync", "--if-stale", "--quiet", "--trigger", "session"])
-        caught_up = _wait(pid, SESSION_BUDGET)
+    parts = []
+    for target in due:
+        count = records[target]["to_sync"]
+        noun = (" change" if count == 1 else " changes") + " to sync" if not parts else ""
+        where = "in this repo" if target.project else "in your folders"
+        parts.append(f"{count}{noun} {where}")
+    if parts:
+        lines.append(f"agt share: {', '.join(parts)}. Run `agt share sync`.")
     if label:
-        marks_path = scope.share_root() / "sessions.json"
-        marks = fsutil.read_json(marks_path, {}) or {}
+        if "sessions" not in data:
+            data["sessions"] = fsutil.read_json(scope.share_root() / "sessions.json", {}) or {}
+        marks = data["sessions"]
         last = marks.get(label)
-        if isinstance(last, dict):
-            names = _arrived(label, last)
-            if names:
-                shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
-                lines.append(f"agt share brought {len(names)} item{'s' if len(names) != 1 else ''} from your other CLIs "
-                             f"since your last session here: {shown}. Anything that arrived after this session started "
-                             "loads in the next one.")
+        names = _arrived(label, last) if isinstance(last, dict) else []
+        if names:
+            shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+            lines.append(f"agt share brought {len(names)} item{'s' if len(names) != 1 else ''} from your other CLIs "
+                         f"since your last session here: {shown}. Anything that arrived after this session started "
+                         "loads in the next one.")
         marks[label] = {"run": _newest_run(), "time": time.time()}
-        fsutil.make_private_dir(marks_path.parent)
-        fsutil.write_json(marks_path, marks)
-    if not caught_up:
-        lines.append("agt share: still catching up; anything new appears in your next session.")
-    lines += _unlisted_repo(stdin_text)
-    lines += attention_lines()
+    if unlisted:
+        lines += _unlisted_repo(unlisted, data)
+    for target, record in records.items():
+        with scope.use(target):
+            markers = data.setdefault("wait_markers", {})
+            key = pending.key(target)
+            if key not in markers:
+                markers[key] = fsutil.read_json(scope.folder() / "shown.json", {}) or {}
+            waits = attention_lines(found=record["attention"], shown=markers[key])
+            lines += [line.replace("agt share:", f"agt share ({target.name}):", 1) for line in waits] if target.project else waits
     if not lines:
         return None
     text = "\n".join(lines)
@@ -610,126 +369,90 @@ def session(label: str | None, stdin_text: str, event: str = "SessionStart") -> 
                       ensure_ascii=False)
 
 
-def _unlisted_repo(stdin_text: str) -> list[str]:
-    """In a repo that has its own agents or skills but isn't shared: one line, the first time only."""
-
-    try:
-        cwd = json.loads(stdin_text or "{}").get("cwd")
-    except (ValueError, AttributeError):
-        return []
-    if not isinstance(cwd, str) or not cwd:
-        return []
-    top = scope.toplevel(Path(cwd))
-    if top is None or scope.scope_of(top) is not None or not scope.has_items(top):
-        return []
-    location = scope.share_root() / "hinted.json"
-    hinted = fsutil.read_json(location, []) or []
-    real = os.path.realpath(top)
-    if real in hinted:
-        return []
-    fsutil.make_private_dir(location.parent)
-    fsutil.write_json(location, [*hinted, real])
-    return [f"agt share: {scope._short(top)} has its own agents or skills, and this repo isn't shared: `agt share repo add .` "
-            "shares them between your CLIs."]
+def maintain_jobs() -> None:
+    """Bound the MCP retention pass independently of sharing, including its settings reads."""
+    _child("retention", _Budget(time.monotonic() + 2.0), {"cwd": None})
 
 
-def _inside(path: str, folders: list[str]) -> bool:
-    return any(path == folder or path.startswith(folder.rstrip(os.sep) + os.sep) for folder in folders)
-
-
-def saved_hook(stdin_text: str) -> bool:
-    """The save entry: start a background run when the saved file is in a shared folder. Returns whether it did."""
-
+def on_mcp_start() -> list[str]:
     if apply.in_worker():
-        return False
+        return []
     try:
-        data = json.loads(stdin_text or "{}")
-        target = (data.get("tool_input") or {}).get("file_path")
-    except (ValueError, AttributeError):
-        return False
-    if not isinstance(target, str) or not target:
-        return False
-    try:
-        saved = settings.load()
-    except settings.SettingsError:
-        return False
-    if not saved.enabled or not saved.push_on_save:
-        return False
-    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else os.getcwd()
-    real = os.path.realpath(os.path.join(cwd, os.path.expanduser(target)))
-    home = Path.home()
-    folders = [os.path.realpath(location.path) for folder in saved.folders
-               for kind, locations in providers.locations(folder.cli, folder.path, home).items() if kind in saved.kinds
-               for location in locations]
-    if not _inside(real, folders):
-        return False
-    spawn(["share", "sync", "--if-stale", "--quiet", "--trigger", "save"])
-    return True
+        return mcp_lines() if _startup_enabled() else []
+    except (OSError, ValueError, RuntimeError):
+        return []
 
 
-def on_mcp_start() -> None:
-    """When an MCP server starts: refresh the launcher if agt moved, and catch up in the background if something moved."""
+def mcp_lines() -> list[str]:
+    scopes = pending.load().get("scopes", {})
+    lines = []
+    # A nested checkout has its own scope. Use its nearest .git entry without expanding worktree families.
+    cwd = Path.cwd()
+    top = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), None)
+    if top:
+        repo = scopes.get(pending.key(scope.Scope(top)))
+    else:
+        repo = None
+    for record in [r for r in (scopes.get("user"), repo) if r]:
+        root = record.get("root")
+        count = record["to_sync"]
+        if count:
+            where = scope._short(Path(root)) if root else "your folders"
+            lines.append(f"agt share: the last check found {count} change{'s' if count != 1 else ''} to sync in {where}. "
+                         "Offer the user `agt share sync`.")
+    user = scopes.get("user")
+    waits = user["attention"] if user else attention.grouped(attention.load())
+    lines += attention_lines(found=waits)
+    if repo:
+        target = scope.Scope(top)
+        with scope.use(target):
+            waits = attention_lines(found=repo["attention"])
+        lines += [line.replace("agt share:", f"agt share ({target.name}):", 1) for line in waits]
+    return lines
 
-    if apply.in_worker():
-        return
-    try:
-        saved = settings.load()
-    except settings.SettingsError:
-        return
-    if not saved.enabled:
-        return
-    triggers.refresh_launcher()
-    included = included_folders(saved)
-    if included and stale(saved, included):
-        spawn(["share", "sync", "--if-stale", "--quiet", "--trigger", "mcp-start"])
+
+def _counts(saved: settings.Settings) -> tuple[int, int]:
+    cache = pending.load()
+    records = cache.get("scopes", {})
+    listed = {entry["root"] for entry in scope.listed()}  # stored canonical paths
+    keys = {"user", *(scope.checkout_key(root) for root in listed)}
+    if saved.worktrees == "auto":
+        families = cache.get("families", {})
+
+        def member(k, record):
+            owner = record.get("owner") if isinstance(record, dict) else None
+            return owner in listed and (owner not in families or k in families[owner]["members"])
+
+        keys.update(k for k, record in records.items() if member(k, record))
+        for location in (scope.share_root() / "projects").glob("*/attention.json"):
+            k = location.parent.name
+            if k not in keys and k not in records and member(k, fsutil.read_json(location, {}) or {}):
+                keys.add(k)
+    if scope.current().project:
+        keys = {pending.key(scope.current())}
+    changes = waits = 0
+    for k in keys:
+        if k in records:
+            changes += records[k]["to_sync"]
+            waits += records[k]["waits"]
+        else:
+            folder = scope.share_root() if k == "user" else scope.share_root() / "projects" / k
+            found = fsutil.read_json(folder / "attention.json", {}) or {}
+            if isinstance(found, dict):
+                waits += len(attention.grouped(found.get("entries") or []))
+    return changes, waits
+
+
+def wait_count(saved: settings.Settings) -> int:
+    return _counts(saved)[1]
 
 
 def badge() -> str:
-    """`share:2!` when something waits for you, else nothing: for a status line, so it reads files only."""
-
     try:
         saved = settings.load()
     except settings.SettingsError:
         return "share:!"
     if not saved.enabled:
         return ""
-    count = wait_count(saved)
-    return f"share:{count}!" if count else ""
-
-
-def watcher_problems(saved: settings.Settings, found: dict[str, Any] | None = None, *,
-                     check_loaded: bool = True) -> list[tuple[str, str]]:
-    """What's wrong with the background side, as (fix, sentence); fix is "install", "restart" or "repair". Nothing
-    when the watcher is off by your setting or can't run here, except a broken launcher, which session hooks use too.
-    `check_loaded` asks launchd, which takes a process: the badge and the home screen read files only."""
-
-    if not saved.enabled:
-        return []
-    found = health() if found is None else found
-    problems = []
-    if saved.watcher and not triggers.watcher_supported():
-        if not found["installed"]:
-            problems.append(("install", "It isn't installed."))
-        elif found["stopped"]:
-            problems.append(("restart", "It stopped."))
-        elif check_loaded and not triggers.loaded():
-            problems.append(("repair", "launchd doesn't list it, so it isn't running."))
-    if found["launcher_problem"]:
-        problems.append(("repair", f"Its launcher is broken: {found['launcher_problem']}."))
-    return problems
-
-
-def wait_count(saved: settings.Settings, *, found: dict[str, Any] | None = None, watcher: bool = True) -> int:
-    """What waits for you, as status counts it: a plugin waiting in two CLIs once, every listed repo's waits, and the
-    watcher once (unless `watcher` is false). It reads files only: a repo's saved list, never git, so a worktree's
-    waits show in status alone."""
-
-    def waiting() -> int:
-        return len([entry for entry in attention.grouped(attention.load()) if entry.get("who") in ("choice", "action")])
-
-    count = waiting()
-    if not scope.current().project:
-        for entry in scope.listed():
-            with scope.use(scope.Scope(Path(entry["root"]))):
-                count += waiting()
-    return count + (1 if watcher and watcher_problems(saved, found, check_loaded=False) else 0)
+    changes, waits = _counts(saved)
+    return f"share:{waits}!" if waits else f"share:{changes}" if changes else ""

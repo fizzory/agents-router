@@ -26,7 +26,7 @@
       "kind": "new",
       "item": "agents/waiting",
       "who": "choice",
-      "message": "waiting is new and waits for you to pick where it goes",
+      "message": "waiting is new. Pick where it goes",
       "fix": [
         "agt share pick waiting --in <label>"
       ],
@@ -46,13 +46,45 @@
       "label": "claude"
     }
   ],
-  "watcher": {
-    "installed": false,
-    "last_run_seconds": null,
-    "last_result": null,
-    "stopped": false,
-    "launcher_problem": null
-  },
+  "grouped_attention": [
+    {
+      "id": "new:agents/waiting",
+      "kind": "new",
+      "item": "agents/waiting",
+      "who": "choice",
+      "message": "waiting is new. Pick where it goes",
+      "fix": [
+        "agt share pick waiting --in <label>"
+      ],
+      "folders": [
+        "claude"
+      ],
+      "ids": [
+        "new:agents/waiting"
+      ],
+      "labels": []
+    },
+    {
+      "id": "adopt:instructions/instructions:claude",
+      "kind": "adopt",
+      "item": "instructions/instructions",
+      "who": "choice",
+      "message": "claude's CLAUDE.md has no agt share block, so it doesn't share instructions",
+      "fix": [
+        "agt share adopt claude"
+      ],
+      "label": "claude",
+      "ids": [
+        "adopt:instructions/instructions:claude"
+      ],
+      "labels": [
+        "claude"
+      ]
+    }
+  ],
+  "to_sync": 0,
+  "waits": 2,
+  "check_complete": true,
   "instructions": "Instructions: no instruction file takes part yet; `agt share adopt <label>` adds agt's block to one.",
   "mcp": "MCP servers: 1 the same everywhere they go.\n  Staying where they are: private (a literal secret: API_KEY holds a literal value).",
   "hooks": "Hooks: 1 found, 0 copies running in other CLIs.\n  Waiting for your approval (`agt share pick hooks/<name> --in <label>`): pretooluse-echo.",

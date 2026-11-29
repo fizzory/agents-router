@@ -42,7 +42,7 @@ import time
 from typing import Any
 
 from agents_router import fsutil, rules
-from agents_router.share import engine, providers
+from agents_router.share import engine, providers, report_completed
 from agents_router.share.state import State, share_dir
 
 START = "<!-- agents-router:share:start -->"
@@ -259,7 +259,7 @@ def apply(plan: Plan, current: State, run: str) -> list[Written]:
                 rendered = render(target, text, plan.mode)
                 before = target.path.read_bytes() if target.path.exists() else None
                 if before is not None and before.decode("utf-8", "replace") != target.raw:
-                    done.append(Written(target.label, target.path, False, "skipped this run: it changed meanwhile"))
+                    done.append(report_completed(Written(target.label, target.path, False, "skipped this run: it changed meanwhile")))
                     continue
                 backup = None
                 if before is not None:
@@ -275,11 +275,11 @@ def apply(plan: Plan, current: State, run: str) -> list[Written]:
                 if check != plan.decision.version:
                     if backup is not None:
                         fsutil.write_preserving(target.path, backup.read_bytes())
-                    done.append(Written(target.label, target.path, False, "read back differently; put back", backup))
+                    done.append(report_completed(Written(target.label, target.path, False, "read back differently; put back", backup)))
                     continue
-                done.append(Written(target.label, target.path, True, backup=backup))
+                done.append(report_completed(Written(target.label, target.path, True, backup=backup)))
             except (OSError, ValueError) as exc:
-                done.append(Written(target.label, target.path, False, f"couldn't write it ({exc})"))
+                done.append(report_completed(Written(target.label, target.path, False, f"couldn't write it ({exc})")))
         if all(written.ok for written in done):
             for copy in plan.copies:
                 if copy.state in ("shared", "empty") or (plan.mode == "whole" and copy.state == "missing"):
@@ -356,10 +356,6 @@ def attention(plan: Plan) -> list[dict[str, Any]]:
     return found
 
 
-def signature_files(included: list[providers.Provider]) -> list[Path]:
-    return [path for path in (file_for(provider) for provider in included) if path is not None]
-
-
 # A repo with only AGENTS.md ------------------------------------------------------
 
 IMPORT_KEY = "instructions/claude-import"
@@ -417,9 +413,3 @@ def turn_off_import(root: Path, current: State) -> Path | None:
 
     path = root / "CLAUDE.md"
     return path if current.items.get(IMPORT_KEY) and is_import(path) else None
-
-
-def import_watched(root: Path) -> list[Path]:
-    """The files whose change can make or take away the import."""
-
-    return [root / "AGENTS.md", root / "CLAUDE.md", root / ".claude" / "CLAUDE.md"]

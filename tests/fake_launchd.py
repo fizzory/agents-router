@@ -42,6 +42,8 @@ def main() -> int:
         if label not in loaded:
             loaded.append(label)
     elif action == "bootout":
+        if os.environ.get("FAKE_LAUNCHCTL_FAIL") == "bootout":
+            return 5
         label = argv[1].rpartition("/")[2]
         if label in loaded:
             loaded.remove(label)

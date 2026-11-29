@@ -222,17 +222,23 @@ def definitions(worker_job: str | None = None) -> list[dict[str, Any]]:
     return WORKER_DEFINITIONS if worker_job else DEFINITIONS
 
 
-def startup() -> None:
-    try:
-        jobs.clean_old_jobs(load_config().job_retention_days)
-    except Exception:
-        pass
-    try:  # agt share catches up in the background when something moved (it never writes to stdout)
-        from agents_router.share import watch
+def clean_old_jobs() -> None:
+    jobs.clean_old_jobs(load_config().job_retention_days)
 
-        watch.on_mcp_start()
+
+def startup() -> list[str]:
+    from agents_router.share import apply, watch
+
+    if apply.in_worker():
+        return []
+    try:
+        watch.maintain_jobs()
     except Exception:
         pass
+    try:  # Report the last completed sharing check.
+        return watch.on_mcp_start()
+    except Exception:
+        return []
 
 
 def summarize(status: dict[str, Any], take: bool = True) -> dict[str, Any]:

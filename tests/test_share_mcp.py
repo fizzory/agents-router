@@ -10,6 +10,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
+import helpers  # isolates the test process from user settings
 from test_share_items import ItemBase
 from test_share_sync import age
 
@@ -287,16 +288,16 @@ class McpTests(ItemBase):
         self.assertIsNone(self.record("mcp/notes"))
         self.assertTrue(list((self.agt_home / "state" / "share" / "backups").rglob("kiro-mcp.json")))
 
-    def test_a_session_hook_leaves_claude_to_the_watcher(self):
+    def test_a_session_reports_a_server_without_writing_it(self):
         self.enable("--mcp", "on")
         codex = self.user / ".codex" / "config.toml"
         codex.write_text(codex.read_text() + '\n[mcp_servers.search]\ncommand = "search-mcp"\nargs = []\n')
         calls = len(self.host_calls())
-        watch.background_sync("session", if_stale=False)
-        self.assertIn("search", self.servers("kiro"))
+        self.assertIn("1 change to sync", watch.session(None, json.dumps({"cwd": str(self.user)})))
+        self.assertNotIn("search", self.servers("kiro"))
         self.assertNotIn("search", self.servers("claude"))
         self.assertEqual(len(self.host_calls()), calls)  # no `claude` start inside the hook's budget
-        watch.background_sync("watcher", if_stale=False)
+        self.share("sync")
         self.assertIn("search", self.servers("claude"))
         self.assertIn("search", self.servers("claude-lab"))
 
@@ -343,21 +344,6 @@ class McpTests(ItemBase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["config", "set", "share.mcp", "true"]), 0)
         self.assertTrue(settings.load().mcp)
-
-    def test_the_watcher_counts_only_claudes_servers_in_its_state_file(self):
-        self.enable("--mcp", "on")
-        saved = settings.load()
-        included = watch.included_folders(saved)
-        extra = watch.watched_files(saved, included)
-        self.assertIn(self.claude_json, extra)
-        before = watch.signature(included, extra)
-        data = json.loads(self.claude_json.read_text())
-        data["numStartups"] = 4  # Claude rewrites the file all the time
-        self.claude_json.write_text(json.dumps(data))
-        self.assertEqual(watch.signature(included, extra), before)
-        data["mcpServers"]["notes"]["args"] = ["changed"]
-        self.claude_json.write_text(json.dumps(data))
-        self.assertNotEqual(watch.signature(included, extra), before)
 
     def test_engine_decisions_hold_for_servers(self):
         self.enable("--mcp", "on")

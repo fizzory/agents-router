@@ -35,13 +35,13 @@ import time
 from typing import Any
 
 from agents_router import config, fsutil, hosts, levels, plans, settings_write, synclog, ui
-from agents_router.share import codex_toml, gitexclude, toolmap
+from agents_router.share import apply, codex_toml, gitexclude, toolmap
 from agents_router.share import settings as share_settings
 
 JOB = "the next job start (running jobs keep theirs)"
 SYNC = "the next sync (agt share sync)"
-AT_ONCE = "once (agt updates the watcher and its hook entries now)"
-TRIGGER_KEYS = ("share.watcher", "share.push_on_save", "share.codex_session")
+AT_ONCE = "once (agt updates its session entries now)"
+TRIGGER_KEYS = ("share.codex_session",)
 NEEDS_WORDS = settings_write.NEEDS_WORDS
 _files = settings_write.files
 _backup = settings_write.backup
@@ -154,7 +154,7 @@ KEYS: dict[str, Key] = {key.name: key for key in [
     Key("share.enabled", "fixed", "Whether agt shares agents and skills between your CLIs.",
         changed_by="agt share enable / agt share disable", applies=SYNC),
     Key("share.kinds", "fixed", "The kinds agt shares.", changed_by="agt share kinds add|remove <kind>", applies=SYNC),
-    Key("share.auto_copy", "auto_copy", "New items go to every CLI on their own (on), wait for you (off), or a list of kinds.",
+    Key("share.auto_copy", "auto_copy", "Copy eligible new items on the next agt share sync (on), wait for you to pick (off), or copy only the listed kinds.",
         user_only=True, applies=SYNC),
     Key("share.tool_widening", "choice", "What a copy's tools become where they can't be kept exactly.",
         toolmap.TOOL_WIDENING, user_only=True, applies=SYNC),
@@ -170,12 +170,6 @@ KEYS: dict[str, Key] = {key.name: key for key in [
         changed_by="agt share kinds add|remove plugins (it shows what it would install first)", applies=SYNC),
     Key("share.plugin_parts", "fixed", "Link the skills and commands of your Claude Code plugins into Kiro, which installs no plugins.",
         changed_by="agt share kinds add|remove plugin-parts", applies=SYNC),
-    Key("share.watcher", "bool", "The background watcher (macOS): a sync every minute and when a shared folder changes.",
-        user_only=True, applies=AT_ONCE),
-    Key("share.push_on_save", "bool", "A save in Claude Code inside a shared folder spreads within seconds.",
-        user_only=True, applies=AT_ONCE),
-    Key("share.notify", "bool", "macOS notifications for conflicts and other urgent items, at most once an hour.",
-        user_only=True, applies="the watcher's next run"),
     Key("share.codex_session", "bool", "agt's session-start entry in Codex's hooks.json (Codex asks you to trust it in /hooks).",
         user_only=True, applies=AT_ONCE),
 ]}
@@ -357,6 +351,8 @@ def _limits(key: Key, loaded: config.Config, new: Any, layers: list[levels.Layer
 
 
 def _change(args: argparse.Namespace, unset: bool) -> int:
+    if args.key in {f"share.{field}" for field in share_settings.RETIRED}:
+        raise ValueError(f"{args.key} is retired. Run `agt share sync` to sync your folders.")
     key = _key(args.key)
     if key.kind == "fixed":
         raise ValueError(f"{key.name} changes with: {key.changed_by}")
@@ -390,6 +386,7 @@ def _change(args: argparse.Namespace, unset: bool) -> int:
     else:
         value = args.restore_value if hasattr(args, "restore_value") else _parse(key, args.value)
         new_text = levels.set_line(old_text, key.table, key.field, codex_toml.render_value(value), location)
+    new_text = levels.for_save(location, new_text)
     after = levels.layers(user, workspace, override={location: new_text})
     upto = levels.LEVELS.index(level)
     before_cfg, before_share = _effective(layers)
@@ -457,14 +454,18 @@ def _change(args: argparse.Namespace, unset: bool) -> int:
 
 
 def _refresh_share(key: Key) -> list[str]:
-    """A switch for the background side changes the watcher and the hook entries at once, while sharing is on."""
+    """Invalidate changed share settings and apply the session switch."""
 
+    if key.table == "share":
+        from agents_router.share import pending
+
+        pending.invalidate()
     if key.name not in TRIGGER_KEYS:
         return []
     from agents_router.share import commands as share_commands
 
     saved = share_settings.load()
-    return share_commands._refresh_triggers(saved) if saved.enabled else []
+    return share_commands._refresh_triggers(saved)
 
 
 def _refresh_usage(key: Key, loaded: config.Config) -> list[str]:
@@ -698,8 +699,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     revert.add_argument("--json", action="store_true")
 
 
-def _revert(args: argparse.Namespace) -> int:
-    entry = synclog.get_entry(args.entry)
+def _revert(args: argparse.Namespace, entry: dict) -> int:
     key = _key(entry.get("key", ""))
     args.key = key.name
     if entry.get("type") != "setting" or entry.get("level") not in accepted_levels(key):
@@ -729,8 +729,13 @@ def command(args: argparse.Namespace) -> int:
     if args.config_action == "show":
         return _show(args)
     try:
+        entry = synclog.get_entry(args.entry) if args.config_action == "revert" else None
+        name = entry.get("key", "") if entry is not None else args.key
+        if isinstance(name, str) and name.startswith("share.") and apply.in_worker():
+            args.key = name
+            raise ValueError("Sharing settings can only change from your own terminal or session.")
         with settings_write.locked():  # re-read and write under one lock, so two writers never interleave
-            return _revert(args) if args.config_action == "revert" else _change(args, unset=args.config_action == "unset")
+            return _revert(args, entry) if entry is not None else _change(args, unset=args.config_action == "unset")
     except (ValueError, RuntimeError, OSError) as exc:
         if not args.json:
             raise

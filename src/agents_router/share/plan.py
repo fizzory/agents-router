@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import time
 import tomllib
 from typing import Any
@@ -158,6 +159,12 @@ class Plan:
     @property
     def waiting(self) -> list[Item]:
         return [item for item in self.items if item.decision and item.decision.action == engine.WAIT]
+
+    @property
+    def fresh_edits(self) -> bool:
+        decision = self.instructions.decision if self.instructions else None
+        fresh = "saved less than 3 s ago"
+        return bool(decision and decision.reason == fresh) or any(item.decision.reason == fresh for item in self.waiting)
 
     @property
     def new_folders(self) -> list[Path]:
@@ -348,6 +355,12 @@ class Absent:
     notices: list[str]
     frozen: list[dict[str, Any]]
     refill: dict[str, set[str]]  # kind -> frozen labels you asked to fill again (`sync --refill`)
+    accepted_deletes: set[tuple[str, str]]  # (kind, label) of a frozen folder whose deletions you confirmed
+
+
+def freeze_commands(label: str, project: Path | None) -> list[str]:
+    sync = f"cd {shlex.quote(str(project))} && agt share sync" if project else "agt share sync --user-only"
+    return [f"{sync} {flag} {shlex.quote(label)}" for flag in ("--allow-deletes", "--refill")]
 
 
 def absent_labels(items: list[Item], included: list[Provider], options: Options, state: State) -> Absent:
@@ -367,6 +380,7 @@ def absent_labels(items: list[Item], included: list[Provider], options: Options,
     notices: list[str] = []
     frozen: list[dict[str, Any]] = []
     refill: dict[str, set[str]] = {kind: set() for kind in options.kinds}
+    accepted_deletes = set()
     for kind in options.kinds:
         known: dict[str, int] = {}
         gone: dict[str, int] = {}
@@ -389,16 +403,17 @@ def absent_labels(items: list[Item], included: list[Provider], options: Options,
         for label in sorted(engine.frozen(known, gone) - absent[kind]):
             answer = options.deletes.get(label)
             if answer == "apply":
+                accepted_deletes.add((kind, label))
                 continue  # the deletes go through this run, like any other
             if answer == "refill":
                 refill[kind].add(label)
                 continue
             absent[kind].add(label)
             frozen.append({"label": label, "kind": kind, "gone": gone[label], "known": known[label]})
+            allow, refill_command = freeze_commands(label, options.project)
             notices.append(f"{gone[label]} of {known[label]} {kind} disappeared from {label} at once, so agt deletes "
-                           f"nothing there until you say: `agt share sync --allow-deletes {label}` lets them go, "
-                           f"`--refill {label}` puts them back")
-    return Absent(absent, notices, frozen, refill)
+                           f"nothing there until you say: `{allow}` lets them go, `{refill_command}` puts them back")
+    return Absent(absent, notices, frozen, refill, accepted_deletes)
 
 
 def _drop(label: str, copy: Physical, wanted: set[str], last: engine.Last | None, made: set[str],
@@ -438,8 +453,9 @@ def decide_items(items: list[Item], included: list[Provider], options: Options, 
             last = engine.Last(last.version, {label: v for label, v in last.copies.items() if label not in back},
                                last.made, last.stopped, last.released)
         if last is not None and options.project is not None:
-            # In a repo, a copy agt made that's gone (`git clean -X`, a fresh worktree) is made again, never a delete.
-            cleaned = {label for label in last.made if label in by_label and label not in holding} - back
+            # Restore copies lost to git clean, unless the user confirmed the frozen folder's deletions.
+            cleaned = {label for label in last.made if label in by_label and label not in holding
+                       and (item.kind, label) not in found.accepted_deletes} - back
             if cleaned & set(last.copies):
                 last = engine.Last(last.version, {label: v for label, v in last.copies.items() if label not in cleaned},
                                    last.made - cleaned, last.stopped, last.released)

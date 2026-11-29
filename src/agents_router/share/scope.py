@@ -4,7 +4,10 @@ A repo you list (`agt share repo add <path>`) is a scope of its own: its
 `.claude/agents`, `.codex/agents`, `.agents/` and `.kiro/` folders share the
 repo's agents and skills the way your user folders share yours, with the
 same planner and engine. Its worktrees are scopes too, and join by
-themselves while the repo is listed.
+themselves while the repo is listed. Each distinct listed real path has a
+scope, and each additional worktree joins once.
+
+Git lists the worktrees of each family once per sweep.
 
 Each scope keeps its own state, journal, backups and attention list
 (`state/share/projects/<key>/` for a repo), so runs never mix. The share code
@@ -23,9 +26,11 @@ import contextlib
 import contextvars
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import time
 import tomllib
@@ -57,8 +62,7 @@ class Scope:
     def key(self) -> str:
         if self.root is None:
             return ""
-        real = os.path.realpath(self.root)
-        return f"{re.sub(r'[^A-Za-z0-9._-]', '-', Path(real).name)[:40]}-{hashlib.sha256(real.encode()).hexdigest()[:10]}"
+        return checkout_key(os.path.realpath(self.root))
 
     @property
     def name(self) -> str:
@@ -69,6 +73,10 @@ class Scope:
         """Where this repo's picks live: its own `.agt/settings.toml` (a worktree has its copy of the repo's)."""
 
         return None if self.root is None else self.root / ".agt" / "settings.toml"
+
+
+def checkout_key(real: str) -> str:
+    return f"{re.sub(r'[^A-Za-z0-9._-]', '-', Path(real).name)[:40]}-{hashlib.sha256(real.encode()).hexdigest()[:10]}"
 
 
 USER = Scope()
@@ -147,9 +155,13 @@ def has_items(root: Path) -> bool:
 
 
 def _git(root: Path, *args: str) -> str | None:
+    env = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"):
+        env.pop(name, None)
     try:
         result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=10, check=False,
-                                stdin=subprocess.DEVNULL, **fsutil.no_window_kwargs())
+                                stdin=subprocess.DEVNULL, env=env, **fsutil.no_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
@@ -160,25 +172,76 @@ def toplevel(path: Path) -> Path | None:
     return Path(found) if found else None
 
 
+UNVERIFIED = "git couldn't verify this checkout. Run `agt share sync` once git can read it"
+
+
 def busy(root: Path) -> str | None:
-    """What git is in the middle of in this checkout (a merge, a rebase), or None."""
+    """The in-progress Git operation, UNVERIFIED on an unreadable checkout, or None if clean."""
 
     found = _git(root, "rev-parse", "--absolute-git-dir")
-    if not found:
-        return None
+    if not found or not os.path.lexists(root / ".git"):
+        return UNVERIFIED
     for marker in BUSY_MARKERS:  # all of them live in the worktree's own git folder
-        if (Path(found) / marker).exists():
-            return marker.lower().replace("_head", "").replace("_", " ").replace("-", " ")
+        try:
+            (Path(found) / marker).stat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return UNVERIFIED
+        return marker.lower().replace("_head", "").replace("_", " ").replace("-", " ")
     return None
+
+
+def _worktree_paths(root: Path) -> list[str] | None:
+    """Git's worktree paths, or None on failure. The first entry can be a separate git dir."""
+
+    listed = _git(root, "worktree", "list", "--porcelain")
+    if listed is None:
+        return None
+    return [line[len("worktree "):] for line in listed.splitlines() if line.startswith("worktree ")]
 
 
 def worktrees(root: Path) -> list[Path]:
     """The other worktrees of a checkout (not the checkout itself), as git lists them."""
 
-    listed = _git(root, "worktree", "list", "--porcelain") or ""
-    found = [Path(line[len("worktree "):]) for line in listed.splitlines() if line.startswith("worktree ")]
+    found = [Path(path) for path in _worktree_paths(root) or []]
     real = os.path.realpath(root)
-    return [path for path in found if os.path.realpath(path) != real and path.is_dir()]
+    return [path for path in found if os.path.realpath(path) != real and os.path.lexists(path / ".git")]
+
+
+DirectoryId = tuple[int, int] | str
+
+
+def _directory_id(path: str | Path, *, strict: bool = False) -> DirectoryId | None:
+    """A directory's identity through links and case aliases. With strict=True, propagate stat errors."""
+
+    try:
+        info = os.stat(path)
+    except (OSError, ValueError):
+        if strict:
+            raise
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        return None
+    if not info.st_dev or not info.st_ino:
+        return os.path.normcase(os.path.realpath(path))
+    return info.st_dev, info.st_ino
+
+
+def _matches_checkout(paths: list[str], identity: DirectoryId, git_entry: str) -> bool:
+    if any(_directory_id(path) == identity for path in paths):
+        return True
+    # Git can name the target of a symlinked .git directory as its first worktree.
+    git_id = _directory_id(git_entry)
+    return git_id is not None and _directory_id(paths[0]) == git_id
+
+
+def _family(root: Path, identity: DirectoryId) -> list[str]:
+    git_entry = root / ".git"
+    if not (git_entry.is_file() or git_entry.is_dir()):
+        return []
+    paths = _worktree_paths(root)
+    return paths if paths and (git_entry.is_file() or _matches_checkout(paths, identity, str(git_entry))) else []
 
 
 def committed(root: Path, path: Path) -> bool:
@@ -236,8 +299,13 @@ def add(root: Path, how: str = "command") -> bool:
     repos = listed()
     if any(os.path.realpath(entry["root"]) == real for entry in repos):
         return False
-    repos.append({"root": real, "added": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "how": how})
+    entry = {"root": real, "added": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "how": how}
+    _remember_checkout(entry, _directory_id(real))
+    repos.append(entry)
     _save(repos)
+    from agents_router.share import pending
+
+    pending.invalidate(Scope(root), family=True)
     return True
 
 
@@ -248,33 +316,200 @@ def remove(root: Path) -> bool:
     if len(kept) == len(repos):
         return False
     _save(kept)
+    from agents_router.share import pending
+
+    pending.invalidate(Scope(root), family=True)
     return True
 
 
-def scopes(*, worktrees_join: bool = True) -> list[Scope]:
-    """Every listed repo that still exists, and their worktrees; a root that's gone is dropped from the list."""
+def _git_dir(checkout: Path) -> Path | None:
+    entry = checkout / ".git"
+    if entry.is_dir():
+        return entry
+    if not entry.is_file():
+        return None
+    try:
+        line = os.fsdecode(entry.read_bytes()).rstrip("\r\n")
+        if line.startswith("gitdir: "):
+            return Path(os.path.realpath(os.path.join(checkout, line[len("gitdir: "):]), strict=True))
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _remember_checkout(entry: dict, identity: DirectoryId | None) -> None:
+    # A case alias can be matched against the current directory's identity without
+    # opening another listed path. Refresh the identity during explicit sweeps.
+    if isinstance(identity, tuple):
+        entry["directory_id"] = list(identity)
+    else:
+        entry.pop("directory_id", None)
+    # Git lists a separate admin directory instead of its checkout. Remember the
+    # association during registration or a manual sweep, when that root is in scope.
+    root = Path(entry["root"])
+    git_dir = _git_dir(root)
+    if git_dir and (resolved := os.path.realpath(git_dir)) != str(root / ".git") and not (git_dir / "commondir").is_file():
+        entry["git_dir"] = resolved
+    else:
+        entry.pop("git_dir", None)
+
+
+def _linked_to(checkout: Path, registries: set[DirectoryId]) -> bool:
+    """The .git file must point directly into the registry that listed this worktree."""
+
+    git_dir = _git_dir(checkout)
+    return git_dir is not None and not (checkout / ".git").is_dir() and _directory_id(git_dir.parent) in registries
+
+
+def scopes(*, worktrees_join: bool = True, prune: bool = False, families: dict | None = None) -> list[Scope]:
+    """Return accessible listed repos and their worktrees. A locked mutation may prune roots that no longer name directories.
+
+    Listed roots with the same real path share a scope. Each additional worktree joins once.
+    It follows the listed main checkout when available, or the first listed worktree of its family.
+    """
 
     repos = listed()
-    alive = [entry for entry in repos if Path(entry["root"]).is_dir()]
-    if len(alive) != len(repos):
-        _save(alive)
-    found: list[Scope] = []
-    for entry in alive:
+    alive = []
+    roots: dict[str, Path] = {}
+    checkouts: dict[DirectoryId, Path] = {}
+    for entry in repos:
         root = Path(entry["root"])
+        try:
+            identity = _directory_id(root, strict=True)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except (OSError, ValueError):
+            alive.append(entry)  # keep an inaccessible checkout for the next call
+            continue
+        if identity is None:
+            continue
+        if prune:
+            entry = entry.copy()
+            _remember_checkout(entry, identity)
+        alive.append(entry)
+        roots.setdefault(os.path.realpath(root), root)
+        checkouts.setdefault(identity, root)
+    if prune and alive != repos:
+        _save(alive)
+        from agents_router.share import pending
+
+        retained = {e["root"] for e in alive}
+        for entry in repos:
+            if entry["root"] not in retained:
+                pending.invalidate(Scope(Path(entry["root"])), family=True)
+    if not worktrees_join:
+        return [Scope(root) for root in roots.values()]
+    seen = set(checkouts)  # every listed directory, then each worktree as it joins
+    covered: dict[DirectoryId, set[DirectoryId]] = {}  # listed checkouts and the registries that claim them
+    joined: dict[str, list[Path]] = {}
+    # Main checkouts first: one git call from there covers the worktrees listed beside it.
+    mains = {identity for identity, root in checkouts.items() if os.path.isdir(root / ".git")}
+    for checkout in sorted(checkouts, key=lambda identity: identity not in mains):
+        root = checkouts[checkout]
+        if checkout in covered and _linked_to(root, covered[checkout]):
+            if families is not None:
+                families[os.path.realpath(root)] = []
+            continue
+        mine = joined[str(root)] = []
+        family = _family(root, checkout)
+        if not family:
+            continue
+        main = root if checkout in mains else Path(family[0])
+        git_dir = main / ".git"
+        if checkout not in mains and not git_dir.is_dir():
+            git_dir = main  # git lists a separate git dir itself as its first entry
+        registry = _directory_id(git_dir / "worktrees")
+        for path in family:
+            identity = _directory_id(path)
+            if identity is None:
+                continue
+            if identity in checkouts and identity != checkout and registry is not None:
+                covered.setdefault(identity, set()).add(registry)
+            if identity in seen:
+                continue
+            candidate = Path(path)
+            if (candidate == main and (candidate / ".git").is_dir()) or (
+                    registry is not None and _linked_to(candidate, {registry})):
+                seen.add(identity)
+                mine.append(candidate)
+        if families is not None:
+            families[os.path.realpath(root)] = [Scope(member).key for member in mine]
+    found: list[Scope] = []
+    for root in roots.values():
         found.append(Scope(root))
-        if worktrees_join:
-            found += [Scope(path, root) for path in worktrees(root)]
+        found += [Scope(path, root) for path in joined.get(str(root), [])]
     return found
 
 
-def scope_of(cwd: Path) -> Scope | None:
-    """The listed repo (or one of its worktrees) that `cwd` is in."""
+def current_checkout(top: Path, *, worktrees_join: bool) -> Scope | None:
+    """Match the session's git toplevel without expanding or pruning the listed repos."""
 
-    real = os.path.realpath(cwd)
-    for scope in sorted(scopes(), key=lambda scope: len(str(scope.root)), reverse=True):
-        root = os.path.realpath(scope.root)
-        if real == root or real.startswith(root + os.sep):
-            return scope
+    entries = listed()
+    roots = {entry["root"]: Path(entry["root"]) for entry in entries}
+    real = os.path.realpath(top)
+
+    def registered(path: str) -> Path | None:
+        if path in roots:
+            return roots[path]
+        # The other spelling can be a separate checkout on a case-sensitive volume.
+        # Consult its registered identity, without opening that path.
+        aliases = [e for e in entries if e["root"].casefold() == path.casefold()]
+        if aliases:
+            identity = _directory_id(path)
+            if isinstance(identity, tuple):
+                return next((roots[e["root"]] for e in aliases if e.get("directory_id") == list(identity)), None)
+        return None
+
+    if root := registered(real):
+        return Scope(root)
+    if not roots or not worktrees_join:
+        return None
+    mine = _git_dir(top)
+    family = _worktree_paths(top) if mine else None
+    if not family:
+        return None
+    main = Path(family[0])
+    common = main / ".git" if (main / ".git").is_dir() else main
+    registry = _directory_id(common / "worktrees")
+    if registry is None:
+        return None
+    if _directory_id(mine) != _directory_id(common):
+        if not _linked_to(top, {registry}) or not any(
+                path.casefold() == real.casefold() and _directory_id(path) == _directory_id(top) for path in family[1:]):
+            return None
+
+    owner = registered(str(main)) if common != main else next(
+        (roots[e["root"]] for e in entries if e.get("git_dir") == str(common)
+         and (entry := _git_dir(roots[e["root"]])) and _directory_id(entry) == _directory_id(common)), None)
+    if owner is None:
+        members = {str(root) for path in family[1:] if (root := registered(path)) and _linked_to(root, {registry})}
+        owner = next((root for name, root in roots.items() if name in members), None)
+    return Scope(top, owner) if owner else None
+
+
+def scope_of(cwd: Path, targets: list[Scope] | None = None, *, root_only: bool = False) -> Scope | None:
+    """The listed repo or worktree containing cwd. With root_only, cwd must name the checkout itself."""
+
+    if targets is None:
+        from agents_router.share import settings
+
+        targets = scopes(worktrees_join=settings.load().worktrees == "auto")
+    if not targets:
+        return None
+    by_path = {}
+    by_id = {}
+    for scope in targets:
+        by_path.setdefault(os.path.realpath(scope.root), scope)
+        identity = _directory_id(scope.root)
+        if identity is not None:
+            by_id.setdefault(identity, scope)
+    path = Path(os.path.realpath(cwd))
+    for parent in (path,) if root_only else (path, *path.parents):
+        match = by_path.get(str(parent)) or by_id.get(_directory_id(parent))
+        if match is not None:
+            return match
+        if os.path.lexists(parent / ".git"):
+            break  # an unlisted checkout nested inside a listed repo has its own items
     return None
 
 

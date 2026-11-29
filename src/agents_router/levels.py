@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import re
@@ -40,6 +42,7 @@ from agents_router import fsutil
 LEVELS = ("user", "workspace", "local")
 EXCLUDE_HOMES = "AGT_EXCLUDE_HOMES"  # more folders that, like your home folder, are never a workspace
 MISSING = object()  # read_value: the file doesn't set the key
+RETIRED_SHARE_KEYS = frozenset({"watcher", "push_on_save", "notify"})
 HEADER_RE = re.compile(r"^\s*\[\[?\s*([A-Za-z0-9_.\-\"' ]+?)\s*\]\]?\s*(?:#.*)?$")  # not a nested array's line
 
 
@@ -294,6 +297,21 @@ def _comment_at(line: str) -> int | None:
     return None
 
 
+def _statements(text: str):
+    """Yield each complete TOML statement with its starting line and parsed keys."""
+    parts = []
+    for index, line in enumerate(io.StringIO(text)):
+        parts.append(line)
+        try:
+            value = tomllib.loads("".join(parts))
+        except tomllib.TOMLDecodeError:
+            continue
+        yield index + 1 - len(parts), "".join(parts), value
+        parts.clear()
+    if parts:
+        raise tomllib.TOMLDecodeError("Incomplete statement", "".join(parts), 0)
+
+
 def _region(lines: list[str], table: str | None) -> tuple[int, int] | None:
     """The lines of `[table]` (None: the top level) after its header, as a range, or None without one."""
 
@@ -316,17 +334,16 @@ def _key_line(lines: list[str], region: tuple[int, int] | None, table: str | Non
         if read_value(text, table, key) is not MISSING:
             raise SettingsError(f"{path}: {name} is set as a dotted key or an inline table; change it there by hand", file=path)
         return None
-    try:
-        tomllib.loads(lines[index])
-    except tomllib.TOMLDecodeError:
-        raise SettingsError(f"{path}: {name} spans more than one line; change it there by hand", file=path, line=index + 1) from None
+    if "\n" in lines[index]:
+        number = 1 + sum(line.count("\n") + 1 for line in lines[:index])
+        raise SettingsError(f"{path}: {name} spans more than one line; change it there by hand", file=path, line=number)
     return index
 
 
 def set_line(text: str, table: str | None, key: str, rendered: str, path: Path) -> str:
     """`text` with `key = <rendered>` in `table`: the value replaced in place (its comment kept), or a line added."""
 
-    lines = text.splitlines()
+    lines = [statement.rstrip("\r\n") for _, statement, _ in _statements(text)]
     region = _region(lines, table)
     index = _key_line(lines, region, table, key, text, path)
     if index is not None:
@@ -359,7 +376,7 @@ def set_line(text: str, table: str | None, key: str, rendered: str, path: Path) 
 def drop_line(text: str, table: str | None, key: str, path: Path) -> str:
     """`text` without the line that sets `key` in `table`."""
 
-    lines = text.splitlines()
+    lines = [statement.rstrip("\r\n") for _, statement, _ in _statements(text)]
     index = _key_line(lines, _region(lines, table), table, key, text, path)
     if index is not None:
         del lines[index]
@@ -372,16 +389,73 @@ def split(text: str, ours: Callable[[str], bool]) -> tuple[list[str], list[str]]
     kept: list[str] = []
     picked: list[str] = []
     inside = False
-    for line in text.splitlines():
-        header = _header(line)
+    for _, statement, _ in _statements(text):
+        header = _header(statement)
         if header is not None:
             inside = ours(header)
-        (picked if inside else kept).append(line)
+        (picked if inside else kept).extend(statement.rstrip("\r\n").split("\n"))
     return kept, picked
 
 
+def for_save(location: Path, text: str) -> str:
+    """Drop retired switches from older [share] tables whenever this settings file is saved."""
+
+    data = tomllib.loads(text)  # never write a file agt can't read back
+    share = data.get("share")
+    if not isinstance(share, dict) or RETIRED_SHARE_KEYS.isdisjoint(share):
+        return text
+    statements = list(_statements(text))
+    # A root assignment (inline or dotted) must become a regular [share] table
+    # so the settings writer can later replace it together with its subtables.
+    root_assignment = False
+    for _, statement, value in statements:
+        if statement.lstrip().startswith("["):
+            break
+        root_assignment |= "share" in value
+    kept = []
+    table = None
+    skip_table = False
+    for _, statement, value in statements:
+        if statement.lstrip().startswith("["):
+            header = value.get("share")
+            table = "share" if header == {} else "other"
+            skip_table = "share" in value and (root_assignment or
+                         isinstance(header, dict) and not RETIRED_SHARE_KEYS.isdisjoint(header))
+        elif table is None and "share" in value:
+            continue
+        elif table == "share" and not RETIRED_SHARE_KEYS.isdisjoint(value):
+            continue
+        if not skip_table:
+            kept.append(statement)
+    remaining = "".join(kept)
+    if root_assignment:
+        if remaining and not remaining.endswith("\n"):
+            remaining += "\n"
+        remaining += "[share]\n" + "".join(
+            f"{_inline_value(key)} = {_inline_value(value)}\n"
+            for key, value in share.items() if key not in RETIRED_SHARE_KEYS)
+    elif not kept or "share" not in tomllib.loads(remaining):
+        remaining += ("\n" if remaining and not remaining.endswith("\n") else "") + "[share]\n"
+    return remaining
+
+
+def _inline_value(value: Any) -> str:
+    """Render values from tomllib, including nested inline tables and TOML dates."""
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{_inline_value(k)} = {_inline_value(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(_inline_value(v) for v in value) + "]"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, (int, float)):
+        return repr(value)
+    return value.isoformat()
+
+
 def write(location: Path, text: str) -> Path:
-    tomllib.loads(text)  # never write a file agt can't read back
+    text = for_save(location, text)
     fsutil.make_private_dir(location.parent)
     fsutil.write_text(location, text)
     return location

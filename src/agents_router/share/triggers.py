@@ -1,31 +1,7 @@
-"""What starts agt share without you: the launcher, the macOS LaunchAgent, and agt's entries in the CLIs' hooks.
+"""The stable launcher and session-start entries for sharing.
 
-The launcher `<agt home>/bin/agt-run` is a /bin/sh script that records the
-Python and the package folder agt runs from, and where agt was installed from.
-The LaunchAgent and every hook entry call it by absolute path, never bare
-`agt` or `python3`, so they work with launchd's minimal PATH and keep working
-when agt is reinstalled elsewhere: `share enable`, `agt setup`, `agt update`
-and an MCP server start rewrite it when the install moved. When the recorded
-Python is gone it says so instead of failing silently: the session entry
-prints one line with the reinstall command, the watcher posts a notification
-at most once a day, and the save entry stays quiet.
-
-For app-owned installs the reusable launcher delegates to the app's stable
-bin/agt instead. Plugin and shared hooks follow current; per-job helpers keep
-the physical runtime, so an app update cannot move them to another Python.
-
-The LaunchAgent (`io.github.watcharagorn.agents-router.share`, macOS only)
-runs `agt-run share watch --once --quiet` every 60 s and when a top-level
-agents or skills folder changes. launchctl is called through `AGT_LAUNCHCTL`
-(a JSON list) when it's set, which is how the tests fake it; the real one is
-never used for an agt home in a temp folder.
-
-Each Claude folder that shares gets a SessionStart entry (`share session`)
-and, unless `push_on_save = false`, a PostToolUse entry on
-Write|Edit|MultiEdit (`share saved`) in its settings.json. Codex gets the
-session entry in its hooks.json only with `codex_session = true`. agt finds its
-own entries by the launcher's name, never moves anyone else's, and backs the
-file up before changing it. `share disable` removes all of it.
+Reconcile older installations by unloading agt's exact LaunchAgent and
+removing agt's save entries. Keep other hooks in place.
 """
 
 from __future__ import annotations
@@ -34,10 +10,9 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import shlex
-import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,16 +22,11 @@ from typing import Any
 from agents_router import bundle, fsutil
 from agents_router.config import home as agt_home, state_dir
 from agents_router.share import providers, settings as share_settings
-from agents_router.share.providers import BINARY
 
 LABEL = "io.github.watcharagorn.agents-router.share"
 LAUNCHER = "agt-run"
 SESSION_MATCHER = "startup|resume|compact"
-SAVE_MATCHER = "Write|Edit|MultiEdit"
 HOOK_TIMEOUT = 10
-SYSTEM_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
-# An entry agt wrote, whichever agt home it came from: `<...>/bin/agt-run' share session|saved`.
-OURS = re.compile(r"/bin/agt-run'? share (session|saved)\b")
 
 
 class TriggerError(RuntimeError):
@@ -75,17 +45,13 @@ def share_state() -> Path:
     return state_dir() / "share"
 
 
-def log_path() -> Path:
-    return share_state() / "launchd.log"
-
-
 def record_path() -> Path:
     return share_state() / "triggers.json"
 
 
 def _borrowed_home() -> bool:
-    """Whether HOME isn't the account's own home folder (a sandbox or a test): then the real launchd and
-    notifications are never used, even by a worker whose environment lost AGT_LAUNCHCTL."""
+    """Whether HOME isn't the account's own home folder (a sandbox or a test): then the real launchd is
+    never used, even by a worker whose environment lost AGT_LAUNCHCTL."""
 
     try:
         import pwd
@@ -124,15 +90,6 @@ def install_record() -> dict[str, str]:
     return record
 
 
-def _notifier() -> list[str] | None:
-    fake = os.environ.get("AGT_OSASCRIPT")
-    if fake:
-        return list(json.loads(fake))
-    if sys.platform != "darwin" or _in_temp(agt_home()) or _borrowed_home():
-        return None
-    return ["/usr/bin/osascript"]
-
-
 def launcher_text(record: dict[str, str]) -> str:
     if record.get("launcher"):
         return _app_launcher_text(record)
@@ -141,17 +98,15 @@ def launcher_text(record: dict[str, str]) -> str:
                f"Reinstall with `uv tool install --reinstall --managed-python {record['source']}`.")
     session = json.dumps({"systemMessage": message,
                           "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": message}})
-    notifier = _notifier()
-    script = f"display notification {json.dumps(message, ensure_ascii=False)} with title \"agt share\""
-    notify = " ".join(q(part) for part in notifier) + f" -e {q(script)} >/dev/null 2>&1" if notifier else ":"
     config = f"AGT_CONFIG_DIR={q(record['config_dir'])}; export AGT_CONFIG_DIR\n" if record.get("config_dir") else ""
     return f"""#!/bin/sh
 # Written by agt (Agents Router); agt rewrites it when it moves. It runs agt from the
-# install below, so the background watcher and the CLI hook entries never depend on PATH.
+# install below, so CLI hook entries never depend on PATH.
 PY={q(record['python'])}
 PKG={q(record['package'])}
 AGT_HOME={q(record['home'])}; export AGT_HOME
 {config}PYTHONUTF8=1; export PYTHONUTF8
+case "$1 $2" in "share saved"|"share watch") exit 0 ;; esac
 LOG="$AGT_HOME/state/share/launcher.log"
 if [ ! -x "$PY" ] || [ ! -d "$PKG/agents_router" ]; then
   # Claude Code's status line runs the usage tap on every message: it stays silent and writes nothing.
@@ -162,12 +117,6 @@ if [ ! -x "$PY" ] || [ ! -d "$PKG/agents_router" ]; then
     "share session") printf '%s\\n' {q(session)} ;;
     "share hook-run")
       case " $* " in *" --to antigravity "*) printf '%s\\n' '{{"decision": "allow"}}' ;; esac ;;
-    "share watch")
-      MARK="$AGT_HOME/state/share/launcher-notified"
-      if [ -z "$(find "$MARK" -mtime -1 2>/dev/null)" ]; then
-        touch "$MARK" 2>/dev/null
-        {notify}
-      fi ;;
   esac
   exit 0
 fi
@@ -180,7 +129,7 @@ case "$1 $2" in
     # The usage tap behind a wrapped status line: standard library only, never prints.
     shift 2
     exec "$PY" -I "$PKG/agents_router/usage_tap.py" "$@" ;;
-  "share session"|"share saved")
+  "share session")
     # A hook entry never fails the session that runs it.
     mkdir -p "$AGT_HOME/state/share" 2>/dev/null
     PYTHONPATH="$PKG" "$PY" -s -m agents_router "$@" 2>>"$LOG"
@@ -202,6 +151,7 @@ AGT_HOME={q(record['home'])}; export AGT_HOME
 AGT_CONFIG_DIR={q(record['config_dir'])}; export AGT_CONFIG_DIR
 AGT_APP_SUPPORT={q(record['app_support'])}; export AGT_APP_SUPPORT
 AGT_BIN_DIR={q(record['bin_dir'])}; export AGT_BIN_DIR
+case "$1 $2" in "share saved"|"share watch") exit 0 ;; esac
 LOG="$AGT_HOME/state/share/launcher.log"
 if [ ! -x "$AGT" ]; then
   [ "$1 $2" = "hook statusline" ] && exit 0  # the usage tap stays silent
@@ -213,7 +163,7 @@ if [ ! -x "$AGT" ]; then
   exit 0
 fi
 case "$1 $2" in
-  "share session"|"share saved")
+  "share session")
     mkdir -p "$AGT_HOME/state/share" 2>/dev/null
     "$AGT" "$@" 2>>"$LOG"
     exit 0 ;;
@@ -233,8 +183,13 @@ def write_launcher() -> tuple[Path, bool]:
     except OSError:
         pass
     fsutil.make_private_dir(path.parent)
-    fsutil.write_text(path, text)
-    path.chmod(0o755)
+    staged = fsutil.temp_sibling(path)
+    try:
+        fsutil.write_text(staged, text)
+        staged.chmod(0o755)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
     return path, True
 
 
@@ -284,7 +239,7 @@ def _launchctl(*args: str) -> subprocess.CompletedProcess | None:
     if command is None:
         return None
     try:
-        return subprocess.run([*command, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        return subprocess.run([*command, *args], capture_output=True, text=True, timeout=0.6, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return subprocess.CompletedProcess(args, 1, "", str(exc))
 
@@ -293,110 +248,24 @@ def _domain() -> str:
     return f"gui/{os.getuid()}" if hasattr(os, "getuid") else "gui/0"
 
 
-def watcher_supported() -> str | None:
-    """Why there's no background watcher here, or None when there can be one."""
-
-    if os.environ.get("AGT_LAUNCHCTL"):
-        return None
-    if sys.platform != "darwin":
-        return "the background watcher needs macOS; sessions and MCP server starts catch up instead"
-    if _in_temp(agt_home()):
-        return "agt's home is in a temp folder, so the background watcher stays off"
-    if _borrowed_home():
-        return "HOME isn't your account's home folder (a sandbox), so the background watcher stays off"
-    return None
+RECORD_VERSION = 2
 
 
-def path_folders() -> list[str]:
-    """PATH for the watcher: the folders of the CLIs and git found now, then the system folders."""
-
-    found = []
-    for binary in [*BINARY.values(), "git"]:
-        located = shutil.which(binary)
-        if located:
-            found.append(str(Path(located).parent))
-    return list(dict.fromkeys([*found, *SYSTEM_PATH]))
+def migration_due() -> bool:
+    data = fsutil.read_json(record_path(), {})
+    return not isinstance(data, dict) or data.get("version") != RECORD_VERSION or plist_path().exists()
 
 
-def watch_paths(included: list[providers.Provider]) -> list[str]:
-    paths = []
-    for provider in included:
-        for locations in provider.locations.values():
-            paths += [str(location.path) for location in locations if location.path.is_dir()]
-    return sorted(dict.fromkeys(paths))
-
-
-def plist_data(included: list[providers.Provider], record: dict[str, str]) -> dict[str, Any]:
-    environment = {"PATH": os.pathsep.join(path_folders()), "AGT_HOME": record["home"], "PYTHONUTF8": "1"}
-    if record.get("config_dir"):
-        environment["AGT_CONFIG_DIR"] = record["config_dir"]
-    return {
-        "Label": LABEL,
-        "ProgramArguments": ["/bin/sh", str(launcher_path()), "share", "watch", "--once", "--quiet"],
-        "EnvironmentVariables": environment,
-        "RunAtLoad": True,
-        "StartInterval": 60,
-        "ProcessType": "Background",
-        "LowPriorityIO": True,
-        "Nice": 10,
-        "WatchPaths": watch_paths(included),
-        "WorkingDirectory": record["home"],
-        "StandardOutPath": str(log_path()),
-        "StandardErrorPath": str(log_path()),
-    }
-
-
-def loaded() -> bool:
-    result = _launchctl("print", f"{_domain()}/{LABEL}")
-    return result is not None and result.returncode == 0
-
-
-def install_watcher(included: list[providers.Provider]) -> tuple[bool, str]:
-    """Write the LaunchAgent and load it (again when it changed). Returns whether it runs, and a line saying so."""
-
-    why = watcher_supported()
-    if why:
-        return False, why
-    data = plistlib.dumps(plist_data(included, install_record()))
-    path = plist_path()
-    try:
-        changed = path.read_bytes() != data
-    except OSError:
-        changed = True
-    if changed:
-        fsutil.make_private_dir(path.parent)
-        fsutil.make_private_dir(share_state())
-        fsutil.write_private(path, data)
-    running = loaded()
-    if changed or not running:
-        if running:
-            _launchctl("bootout", f"{_domain()}/{LABEL}")
-        result = _launchctl("bootstrap", _domain(), str(path))
-        if result is None or result.returncode != 0:
-            detail = (result.stderr or result.stdout).strip() if result else "launchctl isn't available"
-            return False, f"the background watcher didn't start: launchctl bootstrap failed ({detail})"
-    return True, "the background watcher runs every minute and when an agents or skills folder changes"
-
-
-def restart_watcher() -> bool:
-    """Load the LaunchAgent again (a stopped watcher). Returns whether launchctl took it."""
-
-    if watcher_supported() or not plist_path().exists():
-        return False
-    _launchctl("bootout", f"{_domain()}/{LABEL}")
-    result = _launchctl("bootstrap", _domain(), str(plist_path()))
-    return result is not None and result.returncode == 0
-
-
-def remove_watcher() -> bool:
-    """Unload and delete the LaunchAgent. Returns whether there was one."""
-
+def _retire_watcher() -> bool:
     path = plist_path()
     had = path.exists()
-    if had or (not watcher_supported() and loaded()):
-        _launchctl("bootout", f"{_domain()}/{LABEL}")
-    if had:
-        path.unlink(missing_ok=True)
+    target = f"{_domain()}/{LABEL}"
+    _launchctl("bootout", target)
+    result = _launchctl("print", target)
+    # launchctl print returns 113 (service not found) for a missing service.
+    if (result is None and had) or (result is not None and result.returncode != 113):
+        raise TriggerError(f"couldn't confirm {target} was unloaded; run `agt doctor --fix` to retry")
+    path.unlink(missing_ok=True)
     return had
 
 
@@ -407,19 +276,39 @@ def hook_command(sub: str, label: str | None = None) -> str:
     """The shell command of an agt entry: it runs the launcher, and does nothing once the launcher is gone."""
 
     launcher = shlex.quote(str(launcher_path()))
+    return _launcher_command(launcher, sub, label)
+
+
+def _launcher_command(launcher: str, sub: str, label: str | None) -> str:
     extra = f" --label {shlex.quote(label)}" if label else ""
     return f"[ -x {launcher} ] && exec {launcher} share {sub}{extra} || exit 0"
 
 
-def _ours(handler: Any, pattern: re.Pattern = OURS) -> bool:
-    return isinstance(handler, dict) and isinstance(handler.get("command"), str) and bool(pattern.search(handler["command"]))
+def _ours(handler: Any, pattern: re.Pattern | None = None, event: str = "") -> bool:
+    if not isinstance(handler, dict) or not isinstance(command := handler.get("command"), str):
+        return False
+    if pattern is not None:
+        return bool(pattern.search(command))
+    if handler.get("type") != "command" or event not in ("SessionStart", "PostToolUse"):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if len(words) < 9 or not words[2].startswith("/") or not words[2].endswith("/bin/agt-run"):
+        return False
+    sub = "session" if event == "SessionStart" else "saved"
+    if sub == "session" and (len(words) != 14 or words[9] != "--label"):
+        return False
+    label = words[10] if sub == "session" else None
+    return command == _launcher_command(shlex.quote(words[2]), sub, label)
 
 
 def _entry(matcher: str, command: str, timeout: int = HOOK_TIMEOUT) -> dict[str, Any]:
     return {"matcher": matcher, "hooks": [{"type": "command", "command": command, "timeout": timeout}]}
 
 
-def _with_ours(hooks: dict[str, Any], wanted: dict[str, list[tuple]], pattern: re.Pattern = OURS) -> dict[str, Any]:
+def _with_ours(hooks: dict[str, Any], wanted: dict[str, list[tuple]], pattern: re.Pattern | None = None) -> dict[str, Any]:
     """Your entries as they are; agt's entries (those `pattern` picks) that are still wanted stay where they are,
     the others go, and new ones go at the end of their event. Codex keys trust by position, so nothing moves
     that doesn't have to; two kinds of agt entries (triggers, hook copies) never push each other around."""
@@ -433,12 +322,12 @@ def _with_ours(hooks: dict[str, Any], wanted: dict[str, list[tuple]], pattern: r
         left = list(wanted_entries.get(event, []))
         kept = []
         for group in groups:
-            if isinstance(group, dict) and isinstance(group.get("hooks"), list) and any(_ours(h, pattern) for h in group["hooks"]):
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list) and any(_ours(h, pattern, event) for h in group["hooks"]):
                 if group in left:
                     left.remove(group)  # still wanted: it keeps its place
                     kept.append(group)
                     continue
-                handlers = [handler for handler in group["hooks"] if not _ours(handler, pattern)]
+                handlers = [handler for handler in group["hooks"] if not _ours(handler, pattern, event)]
                 if not handlers:
                     continue  # a group that held only agt's entry goes with it
                 group = {**group, "hooks": handlers}
@@ -482,56 +371,57 @@ def _backup(path: Path, text: str, label: str) -> Path:
     return target
 
 
-def set_entries(path: Path, wanted: dict[str, list[tuple]], label: str, pattern: re.Pattern = OURS) -> bool:
+def _hard_link_message(path: Path) -> str:
+    return f"agt skips {path} because it has multiple hard links. Edit agt's hook entries by hand."
+
+
+def set_entries(path: Path, wanted: dict[str, list[tuple]], label: str, pattern: re.Pattern | None = None) -> bool:
     """Make agt's entries that `pattern` picks in a hooks file exactly `wanted` (none to remove them): event ->
     (matcher, command[, timeout]). Returns whether the file changed.
 
     Every other key and entry stays as it is; the file is backed up first and written through a link to it.
     """
 
-    data, text = _read_json(path)
-    before = data.get("hooks") or {}
-    after = _with_ours(before, wanted, pattern)
-    if after == before:
-        return False
-    if not text and not wanted:
-        return False
-    updated = dict(data)
-    if after:
-        updated["hooks"] = after
-    else:
-        updated.pop("hooks", None)  # agt's were the only ones
-    if text:
-        _backup(path, text, label)
-    if not updated and not wanted:
-        path.unlink()  # the file held nothing but agt's entries (agt made it)
-        return True
-    rendered = json.dumps(updated, indent=_indent(text), ensure_ascii=False) + ("\n" if not text or text.endswith("\n") else "")
-    if path.exists():
-        fsutil.write_preserving(path, rendered.encode("utf-8"))
-    else:
-        fsutil.make_private_dir(path.parent)
-        fsutil.write_text(path, rendered)
-    return True
+    for _ in range(3):
+        target = path.resolve()
+        data, text = _read_json(target)
+        before = data.get("hooks") or {}
+        after = _with_ours(before, wanted, pattern)
+        if (pattern is None or before != after) and target.exists() and target.stat().st_nlink > 1:
+            raise TriggerError(_hard_link_message(path))
+        if before == after:
+            return False
+        if after:
+            data["hooks"] = after
+        else:
+            data.pop("hooks", None)
+        if text:
+            _backup(path, text, label)
+
+        # A user-owned link stays in place, even when its target becomes an empty object.
+        remove = not data and not wanted and not path.is_symlink()
+        staged = fsutil.temp_sibling(target)
+        try:
+            if not remove:
+                rendered = json.dumps(data, indent=_indent(text), ensure_ascii=False)
+                fsutil.write_text(staged, rendered + ("\n" if not text or text.endswith("\n") else ""))
+                if target.exists():
+                    staged.chmod(stat.S_IMODE(target.stat().st_mode))
+            if path.resolve() != target or _read_json(target)[1] != text:
+                continue
+            if target.exists() and target.stat().st_nlink > 1:
+                continue
+            if remove:
+                target.unlink()
+            else:
+                os.replace(staged, target)
+            return True
+        finally:
+            staged.unlink(missing_ok=True)
+    raise TriggerError(f"{path} changed while agt was updating its entries; retry the command")
 
 
-def has_entries(path: Path) -> bool:
-    try:
-        data, _ = _read_json(path)
-    except TriggerError:
-        return False
-    return any(_ours(handler) for groups in (data.get("hooks") or {}).values() if isinstance(groups, list)
-               for group in groups if isinstance(group, dict) for handler in group.get("hooks") or [])
-
-
-def claude_entries(label: str, push_on_save: bool) -> dict[str, list[tuple[str, str]]]:
-    wanted = {"SessionStart": [(SESSION_MATCHER, hook_command("session", label))]}
-    if push_on_save:
-        wanted["PostToolUse"] = [(SAVE_MATCHER, hook_command("saved"))]
-    return wanted
-
-
-def codex_entries(label: str) -> dict[str, list[tuple[str, str]]]:
+def session_entries(label: str) -> dict[str, list[tuple[str, str]]]:
     return {"SessionStart": [(SESSION_MATCHER, hook_command("session", label))]}
 
 
@@ -539,111 +429,88 @@ def _hooks_file(cli: str, folder: Path) -> Path | None:
     return folder / "settings.json" if cli == "claude" else folder / "hooks.json" if cli == "codex" else None
 
 
+def hard_link_problems(saved: share_settings.Settings) -> list[str]:
+    paths = {Path(row["path"]) for row in _recorded() if row.get("path")}
+    paths.update(path for folder in saved.folders if (path := _hooks_file(folder.cli, folder.path)))
+    problems = []
+    for path in sorted(paths):
+        try:
+            if path.stat().st_nlink > 1:
+                problems.append(_hard_link_message(path))
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            problems.append(f"Couldn't check {path}: {exc}")
+    return problems
+
+
 def _recorded() -> list[dict[str, str]]:
     data = fsutil.read_json(record_path(), {})
     return [entry for entry in (data.get("files") or []) if isinstance(entry, dict)] if isinstance(data, dict) else []
 
 
-def _record(files: list[dict[str, str]]) -> None:
-    fsutil.make_private_dir(share_state())
-    fsutil.write_json(record_path(), {"files": files})
-
-
-# All of it ---------------------------------------------------------------------------
-
-
 @dataclass
 class Refreshed:
-    """What `refresh` did: one line per trigger (for --json), and what a person reads.
-
-    `news`: this run installed or removed the watcher, or added or removed a session-start or save entry. A new list
-    of folders for the watcher to watch isn't news.
-    """
-
     lines: list[str] = field(default_factory=list)
     news: bool = False
-    enabled: bool = True  # false: sharing is off, and `lines` say what was taken out
-    watcher: str = "off"  # runs, off, missing (it can't run here), or failed
-    missing: str = ""  # why it can't run here, as the end of "There's no background watcher here: …"
-    catch_up: dict[str, bool] = field(default_factory=dict)  # label -> saves too (Claude Code), in folder order
+    enabled: bool = True
     problems: list[str] = field(default_factory=list)
 
 
 def refresh(saved: share_settings.Settings, included: list[providers.Provider]) -> list[str]:
-    """Make the launcher, the watcher and the hook entries match the settings. Returns one line per trigger.
-
-    With sharing off it removes them all. A hooks file agt can't read is left as it is and named.
-    """
-
     return refreshed(saved, included).lines
 
 
 def refreshed(saved: share_settings.Settings, included: list[providers.Provider]) -> Refreshed:
-    """`refresh`, saying what changed and what runs now."""
+    """Reconcile registered entries and the saved folders, including when sharing is off."""
 
-    if not saved.enabled:
-        lines = remove_all()
-        return Refreshed(lines, news=bool(lines), enabled=False)
-    found = Refreshed()
-    lines = found.lines
-    write_launcher()
-    if saved.watcher:
-        had = plist_path().exists()
-        running, line = install_watcher(included)
-        lines.append(line[0].upper() + line[1:] + ".")
-        why = watcher_supported()
-        found.watcher = "runs" if running else "missing" if why else "failed"
-        found.missing = ("it needs macOS" if why and "macOS" in why else "agt's home is in a temp folder" if why else "")
-        found.news = running and not had
-        if found.watcher == "failed":
-            found.problems.append(lines[-1][:-1] + "; `agt doctor --fix` tries again.")
-    elif remove_watcher():
-        lines.append("The background watcher is off (`watcher = false`); it was removed.")
+    found = Refreshed(enabled=saved.enabled)
+    if migration_due() and _retire_watcher():
+        found.lines.append("Removed the background watcher.")
         found.news = True
+    if saved.enabled:
+        write_launcher()
     files = []
-    for provider in included:
+    locations = {entry["path"]: entry for entry in _recorded() if "path" in entry}
+    for folder in saved.folders:
+        path = _hooks_file(folder.cli, folder.path)
+        if path is not None:
+            locations[str(path)] = {"cli": folder.cli, "label": folder.label, "path": str(path)}
+    desired = {}
+    for provider in included if saved.enabled and os.name != "nt" else []:
         path = _hooks_file(provider.cli, provider.folder)
-        if path is None or os.name == "nt":  # the entries are /bin/sh commands; Windows catches up at MCP start
-            continue
-        if provider.cli == "claude":
-            wanted = claude_entries(provider.label, saved.push_on_save)
-        elif saved.codex_session:
-            wanted = codex_entries(provider.label)
-        else:
-            wanted = {}
+        if path is not None and (provider.cli == "claude" or saved.codex_session):
+            entry = {"cli": provider.cli, "label": provider.label, "path": str(path)}
+            desired[str(path)] = entry
+            locations[str(path)] = entry
+    for name, entry in locations.items():
+        path = Path(name)
+        label = entry.get("label") or "hooks"
+        wanted = session_entries(label) if name in desired else {}
         try:
-            found.news = set_entries(path, wanted, provider.label) or found.news
-        except TriggerError as exc:
-            lines.append(f"{provider.label}: {exc}.")
-            found.problems.append(lines[-1])
+            changed = set_entries(path, wanted, label)
+        except (OSError, ValueError, TriggerError) as exc:
+            found.problems.append(f"{label}: {str(exc).removesuffix('.')}.")
+            files.append(entry)
             continue
+        found.news |= changed
         if wanted:
-            files.append({"cli": provider.cli, "label": provider.label, "path": str(path)})
-            what = "session start" + (" and saves in Claude Code" if "PostToolUse" in wanted else "")
-            lines.append(f"{provider.label}: agt catches up at each {what} ({providers._short(path)}).")
-            found.catch_up[provider.label] = "PostToolUse" in wanted
-    for entry in _recorded():  # folders that stopped sharing, or switches turned off
-        if not any(entry.get("path") == kept["path"] for kept in files):
-            try:
-                found.news = set_entries(Path(entry["path"]), {}, entry.get("label") or "hooks") or found.news
-            except (TriggerError, KeyError):
-                pass
-    _record(files)
-    found.news = found.news or bool(found.problems)  # a watcher or entry that didn't take is news every time
+            files.append(entry)
+            found.lines.append(f"{label}: agt checks for changes at session start ({providers._short(path)}).")
+        elif changed:
+            found.lines.append(f"Removed agt's entries from {providers._short(path)}.")
+    record = {"files": files}
+    if not found.problems:
+        record["version"] = RECORD_VERSION
+    if fsutil.read_json(record_path(), {}) != record:
+        fsutil.make_private_dir(share_state())
+        fsutil.write_json(record_path(), record)
+    found.news |= bool(found.problems)
+    found.lines += found.problems
     return found
 
 
 def remove_all() -> list[str]:
-    """Take out the watcher and every hook entry agt wrote. The launcher stays (it's harmless)."""
-
-    lines = []
-    if remove_watcher():
-        lines.append("Removed the background watcher.")
-    for entry in _recorded():
-        try:
-            if set_entries(Path(entry["path"]), {}, entry.get("label") or "hooks"):
-                lines.append(f"Removed agt's entries from {providers._short(Path(entry['path']))}.")
-        except (TriggerError, KeyError) as exc:
-            lines.append(f"Couldn't remove agt's entries: {exc}.")
-    _record([])
-    return lines
+    saved = share_settings.load()
+    saved.enabled = False
+    return refresh(saved, [])

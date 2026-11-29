@@ -577,31 +577,31 @@ def _edit_roles(args: argparse.Namespace, screen: dict[str, Any]) -> None:
     args.role += [f"{name}=off" for name in names if name not in checked]
 
 
-def run(args: argparse.Namespace) -> int:
-    """`agt setup`: the screen in a terminal, the proposal with --dry-run --json, the plan with --yes."""
+def run(args: argparse.Namespace) -> tuple[int, bool]:
+    """Return the exit code and whether the person accepted the plan."""
 
     if args.dry_run:
         screen = build(args)
         if args.json:
             print(json.dumps(proposal(args, screen), indent=2, ensure_ascii=False))
-            return 0
+            return 0, False
         ui.out(*render(args, screen, dry_run=True), *setup.still_needed(screen["setup"].todo, "Still needed from you after it"),
                *apply_lines(args, screen))
-        return 0
+        return 0, False
     if args.yes:
         screen = build(args)
         if args.if_plan and "digest" in screen and args.if_plan != screen["digest"]:
             print(f"Nothing was written: the plan changed since your dry run (it was {args.if_plan}, now {screen['digest']}). "
                   "Run `agt setup --dry-run` again.")
-            return 1
+            return 1, False
         plan = screen.get("plan")
         if plan is not None and plan.conflicts:  # asked before anything is written, the plugin included
-            return share._needs_choice(plan, command_line(args, screen), args.json)
+            return share._needs_choice(plan, command_line(args, screen), args.json), False
         if screen["roles"].needs_order:
-            return _needs_order(args, screen)
-        return apply(args, screen)
+            return _needs_order(args, screen), False
+        return apply(args, screen), True
     if not share._interactive():
-        return -1  # the plain, non-interactive setup
+        return -1, False  # the plain, non-interactive setup
     while True:
         screen = build(args)
         plan = screen.get("plan")
@@ -613,7 +613,7 @@ def run(args: argparse.Namespace) -> int:
                 choice = share._ask_version(item)
                 if choice is None:
                     print("Nothing was written.")
-                    return 0
+                    return 0, False
                 args.resolve.append(f"{item.name}={choice}")
             continue
         if screen["roles"].needs_order:
@@ -621,7 +621,7 @@ def run(args: argparse.Namespace) -> int:
                 order = _ask_order(ask)
                 if order is None:
                     print("Nothing was written.")
-                    return 0
+                    return 0, False
                 args.role_order.append(f"{ask['role']}={','.join(order)}")
             continue
         ui.out(*render(args, screen))
@@ -631,12 +631,12 @@ def run(args: argparse.Namespace) -> int:
             answer = "q"
         if answer == "q":
             print("Nothing was written.")
-            return 0
+            return 0, False
         if answer == "p":
             edit(args, screen)
             continue
         if not answer:
-            return apply(args, screen)
+            return apply(args, screen), True
 
 
 def _needs_order(args: argparse.Namespace, screen: dict[str, Any]) -> int:

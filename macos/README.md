@@ -272,7 +272,7 @@ identifier: `io.github.watcharagorn.agents-router.test`, or
 
 | What | Where |
 | --- | --- |
-| Login item | `~/Library/LaunchAgents/<id>.app.plist`, launchd label `<id>.app`. `Open at login` writes it. Keep the release's `io.github.watcharagorn.agents-router.app.plist` and agt share's `io.github.watcharagorn.agents-router.share.plist` |
+| Login item | `~/Library/LaunchAgents/<id>.app.plist`, launchd label `<id>.app`. `Open at login` writes it. Keep the release's `io.github.watcharagorn.agents-router.app.plist` |
 | Data folder | `~/Library/Application Support/Agents Router Test`. By default it also holds the bin folder (`cli-bin`), the agt home and settings (`agt-home`), the private HOME (`home`) and the diagnostic log (`logs/<id>/agents-router.log`) |
 | Overridden folders | Each folder given with a `--test-*` flag or `AGT_*` variable ([Test build folders](#test-build-folders)). Settings → General → `Test build` lists all four |
 | WebKit, caches, preferences | `~/Library/WebKit/<id>`, `~/Library/Caches/<id>`, `~/Library/Preferences/<id>.plist` |
@@ -862,6 +862,29 @@ menu, tooltip, gauge, motion and listener cleanup. Regenerate app/native-envelop
 an additional golden input in the isolated debug launcher. Install/Repair and
 Add account navigate to Settings; their transactions/sheet arrive in steps 7/6.
 
+### Manual sharing
+
+| Adapter | Window | Contract |
+| --- | --- | --- |
+| `getSharePending()` | Popover | On open, read the user-count header from `<agt home>/cache/share/pending.json` using the launch-resolved agt home. Return `{to_sync, waits}` from the first 256 bytes of a regular file, regardless of inventory size. Return `null` for an absent or rejected entry, including a check older than a cache invalidation. |
+| `shareSync()` | Both | Run `agt share sync --user-only --json` once. Return the controller snapshot. A duplicate click before the deadline returns the active snapshot. |
+| `getShareSyncStatus()` / `onShareSyncStatus(handler)` | Both | Subscribe to `share-sync-status` and reconcile with the retained `run_id` and phase on activation. Phases are `idle`, `syncing`, `background`, `synced`, `partial` and `failed`. |
+| `openSettings({waiting: true})` | Popover | Open Settings → Sharing and focus its expanded **Needs your choice** disclosure. |
+
+The row above the update footer shows positive user-folder counts. Opening the
+popover reads the cache without starting agt. Sync reports contain the
+`written` and `failed` arrays and remaining `to_sync` and `waits`. Exit 1 can
+carry a partial report. Both windows display the same progress and result,
+announce the outcome and offer **Retry** after failure. A completed check shows the remaining waits, or **Synced** for 1.5 seconds when no waits remain. The popover applies the remaining counts
+from the result. Settings refreshes its list and badge on the shared event.
+At 15 minutes both windows show **Sync is still running in the background**, keep
+the last known counts and offer **Retry**. The launcher continues running. Its
+final report updates the windows if that run is still current. Settings refreshes
+on completion if visible, or when next opened. Retry starts one normal request.
+If the old run still holds the lock, agt reports busy and Retry remains available.
+The same lock check applies after quitting and reopening the app.
+Test builds recheck the cache and lock paths before access.
+
 ## Settings integration contract (step 5, PART A)
 
 `settings.html` is a retained second window (640×420). Closing hides it and
@@ -882,8 +905,8 @@ Only the Settings capability grants the following fixed-purpose commands;
 | `configRevert({...})` | `{entry,workspace?,userSaid?}`; agt's guarded log-entry revert (Activity) |
 | `openSettingsFile(file, line = 1)` | Only paths returned by a config read are accepted; default editor with VS Code's URL or the native `kpos` line parameter; unsupported editors may ignore position; failed open reveals in Finder |
 | `chooseWorkspace()` | Native folder dialog; canonical absolute path or null on cancel |
-| `getOpenAtLogin()` / `setOpenAtLogin(enabled)` | Boolean state; actual autostart plugin LaunchAgent, default off; label `<bundle identifier>.app` (release: `io.github.watcharagorn.agents-router.app`), distinct from `.share` |
-| `getSettingsTarget()` | Retained navigation target with the same `open_id` as its event |
+| `getOpenAtLogin()` / `setOpenAtLogin(enabled)` | Boolean state; actual autostart plugin LaunchAgent, default off; label `<bundle identifier>.app` (release: `io.github.watcharagorn.agents-router.app`) |
+| `getSettingsTarget()` | Retained navigation target with the same `open_id` as its event and `became_visible` when a check is due |
 | `settingsVisible()` | `settings_visible` reads the native Settings window’s current visibility |
 | `testBuildPaths()` | `test_build_paths`: a test build's `[{key,path,display,source,origin}]`, `null` in the release ([Test build folders](#test-build-folders)) |
 
@@ -918,7 +941,8 @@ focus with the catch-up. A focus that lands after the batch reads only what
 
 | Kind | Source | Reads |
 | --- | --- | --- |
-| `timer` | The 60-second timer | Selected workspace config, visible Roles, Sharing; marks other loaded Roles |
+| `timer` | The 60-second timer | Selected workspace config and visible Roles; marks other loaded Roles |
+| `restore` | First Settings focus after minimize or app hide | Sharing with `--record-check` |
 | `focus` | Settings gains focus | Selected workspace config, visible Roles or Accounts |
 | `config` | A watched user settings file | Selected workspace config, visible Roles or Accounts, Sharing |
 | `share` | A top-level entry in `state/share` | Sharing |
@@ -926,7 +950,7 @@ focus with the catch-up. A focus that lands after the batch reads only what
 
 "Sharing" is the visible Sharing pane (`share list` and `share status`), or
 only its badge (`share status`) while another pane shows. No event names a
-changed `share.*` setting, so `config` and `timer` refresh Sharing too.
+changed `share.*` setting, so `config` refreshes Sharing. The Settings timer skips the Sharing list and status.
 With a workspace selected, `timer`, `focus` and `config` also reread the User
 config while Sharing is showing or loaded: Sharing edits the User file.
 `share` and `activity` read no config: a changed user settings file sends
@@ -938,15 +962,17 @@ A loaded pane that isn't showing is not read. It reloads when next selected.
 | --- | --- |
 | Roles | `timer`, `config`, `focus`, an open |
 | Accounts | `config`, `focus`, an open |
-| Sharing | `timer`, `config`, `share`, an open |
+| Sharing | `config`, `share`, an open |
 | Activity | `activity`, an open |
 
 Sharing ignores the `state/share` folder's own event, project scopes,
 temporary writes, `heartbeat.json`, `signature.json`, `sessions.json`,
 `settings.good.toml`, `launchd.log`, `launcher.log`, `notified.json`,
-`shown.json` and `hinted.json`. The watcher's heartbeat makes that folder and
-rewrites those files every minute. The pane and the badge share one
-`agt share status --user-only --json` read and its result.
+`shown.json` and `hinted.json`. The pane and the badge share one
+`agt share status --user-only --json` read. If a recent edit postpones the check, `check_complete: false` identifies the last completed counts. `last_checked_at` is their Unix timestamp or null when no count is available. A sync run reports the same completion flag. Unknown post-sync counts are null, and completed checks with outstanding waits show their count. On opening or restoring Settings this read also
+passes `--record-check` to update the user cache. Status supplies `to_sync`
+for actionable changes, `waits` for the number of decisions and `grouped_attention` for their messages and fixes. Navigating within visible Settings uses plain status. The cache lives
+outside the watched folders.
 
 The watcher sends more kinds when one event can stand for many files.
 
@@ -1230,7 +1256,7 @@ operations; no new command is granted to the popover:
 | `accountsToggle(runtime,account,enabled)` | Enable/disable a listed, togglable account at User |
 | `accountsLogin(runtime,account)` | Login for a listed account through the private `TerminalLauncher` handoff; shares the popover's structured login result and copy fallback |
 | `accountsAdd(runtime,account)` | Rechecks the name immediately, then hands Add account to Terminal |
-| `shareList()` / `shareStatus()` | User listing and user-only status (exit 1 with attention remains data) |
+| `shareList()` / `shareStatus(recordCheck = false)` | User listing and user-only status. Opening Settings passes `true`. Exit 1 with attention remains data. |
 | `shareKind(kind,enabled)` | `kinds add/remove` for `mcp` or `hooks`; preserves the result report, including partial failures |
 | `sharePick(item,label,included)` | `--in` or `--not-in` for an editable cell from the last listing |
 | `activityLog()` | `log --all --limit 200 --json`; newest first across workspaces, with event fields intact |
@@ -1377,7 +1403,8 @@ The checker is a development binary, outside the release app:
 
 Pipe one JSON document to `agt-app-check --stdin usage` to decode it with the
 app's typed decoder. Other kinds use the fixture stems in `models.rs`'s
-`FIXTURES` inventory, such as `config-show`, `accounts-list` and `roles-show`.
+`FIXTURES` inventory, including `share-status`, `share-status-grouped`, `share-sync-backed`, `share-sync-empty`,
+`share-sync-incomplete`, `share-sync-partial`, `share-sync-failed` and `share-sync-off`.
 Success prints one `OK:` line; decode failures print the fixture name and field
 path and exit 1. Folder checks use the same decoder and error format.
 

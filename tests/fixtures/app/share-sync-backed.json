@@ -20,5 +20,8 @@
   "settings": null,
   "backups": "<ROOT>/agt/state/share/backups/fixture-backed-sync",
   "git_exclude": [],
-  "git_exclude_kept": []
+  "git_exclude_kept": [],
+  "to_sync": 0,
+  "waits": 1,
+  "check_complete": true
 }

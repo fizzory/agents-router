@@ -36,7 +36,7 @@ from typing import Any
 
 from agents_router import fsutil
 from agents_router.mcp_translate import ENV_REF_RE, SECRET_FLAG_RE, URL_CREDENTIALS_RE, _secret_in_args
-from agents_router.share import providers, triggers
+from agents_router.share import providers, triggers, report_completed
 from agents_router.share.hook_run import identity, words
 from agents_router.share.state import share_dir
 
@@ -353,6 +353,39 @@ def _set_antigravity(path: Path, wanted: dict[str, list[tuple[str, str, int]]], 
     return True
 
 
+def _copy_groups(groups: dict) -> dict[str, list[str]]:
+    """Compare installed and desired copies by hook name, including matcher, event, timeout and pin."""
+
+    copies: dict[str, list[str]] = {}
+    for event, entries in groups.items():
+        for group in entries if isinstance(entries, list) else []:
+            if not isinstance(group, dict):
+                continue
+            for handler in group.get("hooks", []):
+                if not triggers._ours(handler, COPY_RE):
+                    continue
+                match = re.search(r" share hook-run ([^ ]+)", handler["command"])
+                name = match[1] if match else "(unknown)"
+                copies.setdefault(name, []).append(json.dumps([event, group.get("matcher", ""), handler], sort_keys=True))
+    return {name: sorted(rows) for name, rows in copies.items()}
+
+
+def changes(plan: Plan) -> list[tuple[str, str]]:
+    result = []
+    for label, provider in plan.by_label.items():
+        path = hooks_file(provider)
+        if path is None:
+            continue
+        try:
+            data, _ = _read_sets(path)
+            actual = _copy_groups(data.get(COPY_SET if provider.cli == "antigravity" else "hooks", {}))
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+        wanted = _copy_groups(triggers._with_ours({}, plan.entries(label), COPY_RE))
+        result += [(name, label) for name in actual.keys() | wanted.keys() if actual.get(name) != wanted.get(name)]
+    return result
+
+
 def write_entries(provider: providers.Provider, wanted: dict[str, list[tuple[str, str, int]]]) -> bool:
     """Make agt's hook copies in this folder exactly `wanted`. Returns whether its hooks file changed."""
 
@@ -392,12 +425,12 @@ def apply(plan: Plan) -> list[Written]:
         try:
             changed = write_entries(provider, wanted)
         except (OSError, ValueError, triggers.TriggerError) as exc:
-            done.append(Written(", ".join(sorted({c.hook.name for c in plan.copies if c.label == label})) or "hooks",
-                                label, hooks_file(provider), False, str(exc)))
+            done.append(report_completed(Written(", ".join(sorted({c.hook.name for c in plan.copies if c.label == label})) or "hooks",
+                                label, hooks_file(provider), False, str(exc))))
             continue
         if changed:
             names = sorted({copy.hook.name for copy in plan.copies if copy.label == label}) or ["(none)"]
-            done.append(Written(", ".join(names), label, hooks_file(provider), True))
+            done.append(report_completed(Written(", ".join(names), label, hooks_file(provider), True)))
     for stale in folder.glob("*.json") if folder.is_dir() else []:
         if stale.name not in keep:
             stale.unlink(missing_ok=True)
@@ -431,20 +464,6 @@ def attention(plan: Plan) -> list[dict[str, Any]]:
         found.append({"id": f"unreadable:hooks:{problem.partition(':')[0]}", "kind": "unreadable", "item": "hooks",
                       "who": "action", "message": f"agt can't read hooks in {problem}", "fix": []})
     return found
-
-
-def watched_files(included: list[providers.Provider]) -> list[Path]:
-    """The hooks files, and every script a hook calls (a changed script is a changed hook)."""
-
-    files = [path for path in (hooks_file(provider) for provider in included) if path is not None]
-    hooks, _ = read(included)
-    for hook in hooks:
-        for handler in hook.handlers:
-            for word in words(str(handler.get("command") or "")):
-                path = os.path.expanduser(word)
-                if os.path.isabs(path) and os.path.isfile(path):
-                    files.append(Path(path))
-    return sorted(set(files))
 
 
 def describe(hook: Hook, plan: Plan, approvals: dict[str, str]) -> list[str]:

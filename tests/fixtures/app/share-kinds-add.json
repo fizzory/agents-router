@@ -27,7 +27,7 @@
   "waiting": [],
   "notes": [
     "MCP servers share between your CLIs' user settings; one with a secret written into it stays where it is.",
-    "claude: agt catches up at each session start (~/.claude/settings.json)."
+    "claude: agt checks for changes at session start (~/.claude/settings.json)."
   ],
   "replayed": [],
   "settings": "<ROOT>/agt/settings.toml",

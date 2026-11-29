@@ -200,3 +200,13 @@ test('Activity groups by day: Today, Yesterday, then weekday day month', () => {
   assert.equal(activityDay('2026-11-10T08:00:00Z', options), 'Tue 10 Nov');
   assert.equal(activityDay('not a date', options), '');
 });
+
+test('one adoption decision shows both folders and its combined fix', () => {
+  const status = fixture('share-status-grouped');
+  const { waiting } = sharingModel(fixture('share-list-kinds'), status);
+  assert.equal(status.attention.length, 2);
+  assert.equal(status.waits, 1);
+  assert.equal(waiting.length, status.waits);
+  assert.match(waiting[0].message, /claude and codex/);
+  assert.equal(waiting[0].command, 'agt share adopt claude codex');
+});

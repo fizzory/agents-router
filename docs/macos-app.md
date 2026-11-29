@@ -59,6 +59,19 @@ You can also call `~/.local/bin/agt` directly. `command -v agt` shows which copy
 
 `AGT_APP_SUPPORT` and `AGT_BIN_DIR` override the support and public-link folders. `AGT_HOME` overrides `~/.agents-router`. See [configuration](configuration.md) for settings files and other overrides.
 
+## Sync your user folders
+
+Open **Settings → Sharing** to check your folders. Choose **Sync user folders**
+to apply the available changes. The popover also offers this button when the
+last check found changes. Choose **2 waiting** (or the count shown) to see the
+items that need your choice.
+
+If a sync takes more than 15 minutes, both windows show **Sync is still running
+in the background** and keep the last known counts. **Retry** starts another sync.
+If the previous run still holds the lock, the app reports busy and offers **Retry**
+again. A sync that finishes with failed writes also offers **Retry**. To include all listed repositories, run `agt share sync`
+in a terminal.
+
 ## Updates
 
 Choose **Check for Updates…** from the icon's right-click menu, the popover's **⋯** menu, or Settings → General. The app also checks at launch and every 24 hours. An automatic check leaves **Update to <version>** in the menu; a manual check opens a sheet.
@@ -77,7 +90,7 @@ Turn **Open at login** on or off in Settings → General. It creates or removes 
 ~/Library/LaunchAgents/io.github.watcharagorn.agents-router.app.plist
 ```
 
-**Turn it off before deleting the app.** It is separate from agt's sharing watcher.
+**Turn it off before deleting the app.**
 
 ## Uninstall
 

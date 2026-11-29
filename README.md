@@ -27,7 +27,7 @@ flowchart LR
     end
     main -- "start · wait · message" --> agt
     agt -- "runs" --> jobs
-    agt -. "agt share" .-> cfg
+    agt -. "agt share sync" .-> cfg
 ```
 
 | | |
@@ -100,6 +100,8 @@ Per host details: [docs/hosts.md](docs/hosts.md).
 | Delegate from Claude Code | `/agents-router:delegate <task>` | [Claude Code](docs/claude-code.md) |
 | See what sharing would do | `agt share enable --dry-run` | [Sharing](docs/share.md#turning-it-on) |
 | Turn sharing on | `agt share enable`, then Enter | [Sharing](docs/share.md#turning-it-on) |
+| Sync user folders and listed repos | `agt share sync` | [Sharing](docs/share.md#when-to-run-agt-share-sync) |
+| Sync only user folders | `agt share sync --user-only` | [Sharing](docs/share.md#when-to-run-agt-share-sync) |
 | Check what's in sync | `agt share status` | [Sharing](docs/share.md#everyday-use) |
 | Check only your user folders, as the macOS app does | `agt share status --user-only` | [Sharing](docs/share.md#everyday-use) |
 | Read sharing cells for an app | `agt share list --json` | [Sharing](docs/share.md#everyday-use) |
@@ -151,7 +153,7 @@ Per host details: [docs/hosts.md](docs/hosts.md).
 
 ```mermaid
 flowchart LR
-    edit["You edit an agent or skill<br/>in any CLI"] --> share{{"agt share"}}
+    edit["You edit an agent or skill<br/>in any CLI"] --> share{{"agt share sync"}}
     share --> fmt["Written in each CLI's own format<br/>.md · .toml · .json"]
     share --> bak[("Backup of anything<br/>it replaces")]
     fmt --> all["Claude Code · Codex · Antigravity · Kiro"]
@@ -159,13 +161,13 @@ flowchart LR
 
 | Kind | Turn on with | Note |
 |---|---|---|
-| Agents and skills | `agt share enable` | Edits in any CLI reach the others |
+| Agents and skills | `agt share enable` | Run `agt share sync` after an edit |
 | A repo's own agents and skills | `agt share repo add <path>` | Shares between that repo's CLI folders (`.claude/agents`, `.kiro/agents` …) |
 | Instructions | `agt share kinds add instructions`, then `agt share adopt` | One marked block; the rest of each file stays that CLI's own |
 | MCP servers | `agt share kinds add mcp` | A server with a secret written into it stays in its CLI |
 | Hooks | `agt share kinds add hooks` | Each hook goes to a CLI only after you approve it there |
 | Plugins | `agt share kinds add plugins` | Claude Code and Codex; one the other CLI would load only partly waits for your yes |
-| Plugin parts | `agt share kinds add plugin-parts` | Your Claude Code plugins' skills and commands, linked into Kiro as skills and kept current as the plugins update |
+| Plugin parts | `agt share kinds add plugin-parts` | Your Claude Code plugins' skills and commands, linked into Kiro as skills. Run `agt share sync` after a plugin update |
 
 `agt share undo` restores what the last change to an agent or skill replaced. Full guide: [Sharing agents and skills](docs/share.md).
 
@@ -270,7 +272,7 @@ Codex starts, roles with a Codex provider and account reports re-check all due h
 <details>
 <summary><b>How do I share skills and agents between Claude Code and Codex?</b></summary>
 
-`agt share enable` (`--dry-run` first to see the plan). Agents and skills are then copied between Claude Code, Codex, Kiro and Antigravity in each CLI's own format, and an edit in any of them reaches the others. See [Sharing agents and skills](docs/share.md).
+`agt share enable` (`--dry-run` first to see the plan). Agents and skills are then copied between Claude Code, Codex, Kiro and Antigravity in each CLI's own format, and running `agt share sync` after an edit updates the other CLIs. See [Sharing agents and skills](docs/share.md).
 
 </details>
 
@@ -291,7 +293,7 @@ Yes. Ask your session ("have Codex review this branch") or run `agt run --runtim
 <details>
 <summary><b>How do I share MCP servers between Claude Code, Codex and Kiro?</b></summary>
 
-`agt share kinds add mcp`. A user MCP server you add in one CLI then reaches the others' settings, with a few exceptions per CLI (Antigravity, for one, doesn't take a server that needs a `${VAR}` value). A server with a secret written into it stays put; with a `${VAR}` reference instead, it can share. See [Sharing MCP servers](docs/share.md#sharing-mcp-servers).
+`agt share kinds add mcp`. After adding a user MCP server in one CLI, run `agt share sync` to update the others' settings, with a few exceptions per CLI (Antigravity, for one, doesn't take a server that needs a `${VAR}` value). A server with a secret written into it stays put; with a `${VAR}` reference instead, it can share. See [Sharing MCP servers](docs/share.md#sharing-mcp-servers).
 
 </details>
 

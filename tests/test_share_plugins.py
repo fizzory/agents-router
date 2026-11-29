@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import helpers  # isolates the test process from user settings
 from test_share_items import ItemBase
 
 from agents_router import cli
@@ -418,7 +419,7 @@ class PluginSyncTests(PluginBase):
         self.share("plugins", "apply", "formatter@tools:codex", "--yes")
         self.assertEqual(self.record("plugins/formatter@tools")["made"], ["codex"])
 
-    def test_a_session_or_save_leaves_installs_to_the_watcher(self):
+    def test_installs_wait_for_manual_sync(self):
         self.enable()
         saved = settings.load()
         saved.plugins = True
@@ -442,7 +443,9 @@ class PluginSyncTests(PluginBase):
         self.enable()
         with patch.dict(os.environ, {"FAKE_HOST_FAIL": "add"}):
             out = self.share("kinds", "add", "plugins", "--yes", code=1)
-            self.share("sync")
+            retry = json.loads(self.share("sync", "--user-only", "--json"))
+            self.assertEqual(retry["failed"], [])
+            self.assertGreater(retry["waits"], 0)
         self.assertNotIn("formatter in codex: Codex turns", out)  # no note about an install that didn't go in
         self.assertEqual([plugin for folder, plugin in self.installs() if folder == ".codex"], ["formatter@tools"])
         needs = json.loads(self.share("status", "--json", code=1))["attention"]
@@ -543,13 +546,6 @@ class PluginSyncTests(PluginBase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["share", "kinds", "add", "plugins", "--yes"]), 130)
         self.assertEqual(err.getvalue(), "Stopped. The next sync finishes what's left.\n")  # plugins share now
-
-    def test_the_watcher_watches_plugin_files(self):
-        self.turn_on()
-        saved = settings.load()
-        files = watch.watched_files(saved, watch.included_folders(saved))
-        self.assertIn(self.claude / "plugins" / "installed_plugins.json", files)
-        self.assertIn(self.lab / "settings.json", files)
 
     def run_host(self, kind, folder, *argv):
         import subprocess

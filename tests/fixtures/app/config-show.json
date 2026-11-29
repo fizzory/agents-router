@@ -5726,7 +5726,7 @@
       "source": "default",
       "file": null,
       "line": null,
-      "description": "New items go to every CLI on their own (on), wait for you (off), or a list of kinds.",
+      "description": "Copy eligible new items on the next agt share sync (on), wait for you to pick (off), or copy only the listed kinds.",
       "needs_user_words": false,
       "user_only": true,
       "changed_by": null,
@@ -6094,141 +6094,6 @@
       }
     },
     {
-      "key": "share.watcher",
-      "value": true,
-      "shown": "true",
-      "source": "default",
-      "file": null,
-      "line": null,
-      "description": "The background watcher (macOS): a sync every minute and when a shared folder changes.",
-      "needs_user_words": false,
-      "user_only": true,
-      "changed_by": null,
-      "applies": "once (agt updates the watcher and its hook entries now)",
-      "kind": "bool",
-      "choices": [],
-      "minimum": null,
-      "cap": false,
-      "editable": true,
-      "accepted_levels": [
-        "user"
-      ],
-      "still_limited_by": [],
-      "levels": {
-        "user": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/agt/settings.toml",
-          "line": null,
-          "revision": "0d17a3d61a0db38e85501a0751434b2ac9e60094a1f06e255aec6f9df1e2c618"
-        },
-        "workspace": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.toml",
-          "line": null,
-          "revision": "45bc4e1bb28c406c04c35cde0e2c7145b71264aa9f30fa7423ceceb56ac3b550"
-        },
-        "local": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.local.toml",
-          "line": null,
-          "revision": "ff7b1c9a01d3942270ceaa649ef42bc59bb8eb7662a4d3a46629f3c9f31b7615"
-        }
-      }
-    },
-    {
-      "key": "share.push_on_save",
-      "value": true,
-      "shown": "true",
-      "source": "default",
-      "file": null,
-      "line": null,
-      "description": "A save in Claude Code inside a shared folder spreads within seconds.",
-      "needs_user_words": false,
-      "user_only": true,
-      "changed_by": null,
-      "applies": "once (agt updates the watcher and its hook entries now)",
-      "kind": "bool",
-      "choices": [],
-      "minimum": null,
-      "cap": false,
-      "editable": true,
-      "accepted_levels": [
-        "user"
-      ],
-      "still_limited_by": [],
-      "levels": {
-        "user": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/agt/settings.toml",
-          "line": null,
-          "revision": "0d17a3d61a0db38e85501a0751434b2ac9e60094a1f06e255aec6f9df1e2c618"
-        },
-        "workspace": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.toml",
-          "line": null,
-          "revision": "45bc4e1bb28c406c04c35cde0e2c7145b71264aa9f30fa7423ceceb56ac3b550"
-        },
-        "local": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.local.toml",
-          "line": null,
-          "revision": "ff7b1c9a01d3942270ceaa649ef42bc59bb8eb7662a4d3a46629f3c9f31b7615"
-        }
-      }
-    },
-    {
-      "key": "share.notify",
-      "value": true,
-      "shown": "true",
-      "source": "default",
-      "file": null,
-      "line": null,
-      "description": "macOS notifications for conflicts and other urgent items, at most once an hour.",
-      "needs_user_words": false,
-      "user_only": true,
-      "changed_by": null,
-      "applies": "the watcher's next run",
-      "kind": "bool",
-      "choices": [],
-      "minimum": null,
-      "cap": false,
-      "editable": true,
-      "accepted_levels": [
-        "user"
-      ],
-      "still_limited_by": [],
-      "levels": {
-        "user": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/agt/settings.toml",
-          "line": null,
-          "revision": "0d17a3d61a0db38e85501a0751434b2ac9e60094a1f06e255aec6f9df1e2c618"
-        },
-        "workspace": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.toml",
-          "line": null,
-          "revision": "45bc4e1bb28c406c04c35cde0e2c7145b71264aa9f30fa7423ceceb56ac3b550"
-        },
-        "local": {
-          "present": false,
-          "value": null,
-          "file": "<ROOT>/project/.agt/settings.local.toml",
-          "line": null,
-          "revision": "ff7b1c9a01d3942270ceaa649ef42bc59bb8eb7662a4d3a46629f3c9f31b7615"
-        }
-      }
-    },
-    {
       "key": "share.codex_session",
       "value": false,
       "shown": "false",
@@ -6239,7 +6104,7 @@
       "needs_user_words": false,
       "user_only": true,
       "changed_by": null,
-      "applies": "once (agt updates the watcher and its hook entries now)",
+      "applies": "once (agt updates its session entries now)",
       "kind": "bool",
       "choices": [],
       "minimum": null,

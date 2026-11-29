@@ -9,6 +9,7 @@ import {
   AccountRow, AnnounceProvider, Button, cssTime, GroupHeading, Icon, ROW_ACTION, ROW_COPY, ROW_LINK, Spinner, TooltipProvider, TurningIcon,
   useAnnounce, useReducedMotion, useRovingList, useTooltip, type AccountCheck, type RowModel, type UpdateStatus,
 } from '../shared';
+import { useShareSync, type ShareCounts } from '../shared/shareSync';
 import type { Envelope, PopoverApi } from './api';
 
 interface Footer { kind: 'problem'; text: string; detail: string; button: string; action: 'settings' | 'refresh'; tooltip: string }
@@ -41,6 +42,17 @@ function Popover({ api, now = currentTime, timeZone }: PopoverAppProps) {
   const [view, setView] = useState<{ snapshot: Envelope | null; animate: boolean }>({ snapshot: null, animate: false });
   const [checks, setChecks] = useState<AccountCheck[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
+  const cacheRead = useRef(0);
+  const [pending, setPending] = useState<ShareCounts | null>(null);
+  const applyCounts = useCallback((counts: ShareCounts) => {
+    cacheRead.current += 1; // An open's older file read may still be returning.
+    setPending(counts);
+  }, []);
+  const [failureRun, setFailureRun] = useState<number | null>(null);
+  const liveFailure = useCallback((run: number) => {
+    if (document.body.dataset.active === 'true') setFailureRun(run);
+  }, []);
+  const sync = useShareSync(api, applyCounts, liveFailure);
   const [menuOpen, setMenuOpen] = useState(false);
   const [active, setActive] = useState(false);
   const [skeletonRows, setSkeletonRows] = useState(() => {
@@ -64,7 +76,7 @@ function Popover({ api, now = currentTime, timeZone }: PopoverAppProps) {
   const entryCycle = useRef(0);
   const parts = {
     head: useRef<HTMLElement>(null), list: useRef<HTMLUListElement>(null), empty: useRef<HTMLDivElement>(null),
-    loading: useRef<HTMLDivElement>(null), trouble: useRef<HTMLDivElement>(null), footer: useRef<HTMLElement>(null),
+    loading: useRef<HTMLDivElement>(null), trouble: useRef<HTMLDivElement>(null), sharing: useRef<HTMLDivElement>(null), footer: useRef<HTMLElement>(null),
   };
   const refreshButton = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -211,6 +223,7 @@ function Popover({ api, now = currentTime, timeZone }: PopoverAppProps) {
         restart(document.body, 'panel-show');
       } else {
         if (!menuPending.current) resetOpening();
+        setFailureRun(null);
         entryCycle.current += 1;
         latest.current.tooltip.hide();
         setExpanded(null);
@@ -251,6 +264,23 @@ function Popover({ api, now = currentTime, timeZone }: PopoverAppProps) {
     };
   }, [reporter]);
 
+  // The retained panel reads one file on opening. A manual sync's result
+  // supplies its new counts even when no Settings window is showing.
+  useEffect(() => {
+    if (!active || !sync.ready) return;
+    sync.reconcile().catch(report);
+    const request = ++cacheRead.current;
+    const accept = (counts: ShareCounts | null) => { if (request === cacheRead.current) setPending(counts); };
+    api.getSharePending().then(accept, () => accept(null));
+    return () => { cacheRead.current += 1; };
+  }, [api, active, sync.ready, sync.reconcile, report]);
+  const ready = pending?.to_sync ?? 0, waits = pending?.waits ?? 0;
+  const waitButtonShowsResult = waits > 0 && sync.status.phase === 'synced' && sync.status.pending.check_complete !== false;
+  const shareLabel = (!waitButtonShowsResult && sync.result) || (ready ? `User folders · ${ready} to sync` : 'User folders');
+  // Show a failure received during this opening even if no changes remain.
+  // On the next open the file decides whether a retained Retry has a row.
+  const newFailure = sync.status.run_id === failureRun && (sync.status.phase === 'partial' || sync.status.phase === 'failed');
+  const shareVisible = ready > 0 || waits > 0 || sync.busy || sync.status.phase === 'background' || sync.status.phase === 'synced' || newFailure;
   const refresh = useCallback(() => {
     if (!latest.current.reading) latest.current.api.refreshUsage().catch(latest.current.report);
   }, []);
@@ -440,6 +470,16 @@ function Popover({ api, now = currentTime, timeZone }: PopoverAppProps) {
           <span className="skeleton-gauge"><span /><span /></span>
           <span className="skeleton-slot"><span className="skeleton-bar" /></span>
         </div>)}
+      </div>
+      <div className="last-row share-pending" ref={parts.sharing} hidden={!shareVisible}>
+        <span className="share-pending-text">{shareLabel}
+          {sync.status.phase === 'background' && pending?.to_sync != null &&
+            <span className="share-sync-reason">{pending.to_sync} to sync</span>}
+          {'reason' in sync.status && sync.status.reason && <span className="share-sync-reason">{sync.status.reason}</span>}
+        </span>
+        {waits > 0 && <Button variant="inline" onClick={() => { api.openSettings({ waiting: true }).catch(report); }}>{waits} waiting</Button>}
+        {(ready > 0 || sync.busy || sync.retry) &&
+          <Button variant="inline" busy={sync.busy} onClick={sync.start}>{sync.label}</Button>}
       </div>
       <footer className="last-row" id="last-row" ref={parts.footer} hidden={!update} data-kind={update?.kind}
         data-tooltip={update?.kind === 'failed' && update.detail ? update.detail : undefined}>

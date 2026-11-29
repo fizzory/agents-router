@@ -14,7 +14,7 @@ import stat
 import subprocess
 import sys
 import time
-from typing import Any, BinaryIO, Iterator
+from typing import Any, BinaryIO, Callable, Iterator
 
 if os.name == "nt":
     import msvcrt
@@ -107,7 +107,7 @@ def replace_with_copy(source: Path, destination: Path) -> None:
             os.unlink(temporary)
 
 
-def write_private(path: Path, data: bytes) -> None:
+def write_private(path: Path, data: bytes, *, before_replace: Callable[[], None] | None = None) -> None:
     """Write a file atomically with owner-only permissions where the OS supports it."""
 
     make_private_dir(path.parent)
@@ -117,6 +117,8 @@ def write_private(path: Path, data: bytes) -> None:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
         for attempt in range(20):
+            if before_replace:
+                before_replace()
             try:
                 os.replace(temporary, path)
                 break

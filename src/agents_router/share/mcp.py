@@ -47,7 +47,7 @@ from typing import Any
 
 from agents_router import fsutil, levels
 from agents_router.mcp_translate import ENV_REF_RE, SECRET_FLAG_RE, URL_CREDENTIALS_RE, _is_self, _secret_in_args, _transport
-from agents_router.share import codex_toml, engine, providers
+from agents_router.share import codex_toml, engine, providers, report_completed
 from agents_router.share.state import State, share_dir
 
 KIND = "mcp"
@@ -273,17 +273,6 @@ def read(provider: providers.Provider) -> tuple[dict[str, dict[str, Any]], str |
     return {name: server for name, entry in entries.items() if (server := _shape(provider, entry)) is not None}, problem
 
 
-def fingerprint(path: Path) -> str:
-    """The servers in a `.claude.json`, for the watcher: Claude rewrites that file all the time for other reasons."""
-
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "unreadable"
-    servers = data.get("mcpServers") if isinstance(data, dict) else None
-    return hashlib.sha256(json.dumps(servers, sort_keys=True, default=str).encode()).hexdigest()
-
-
 # The plan ----------------------------------------------------------------------------------
 
 
@@ -315,7 +304,6 @@ class Plan:
     servers: list[Server] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     by_label: dict[str, providers.Provider] = field(default_factory=dict)
-    later: set[str] = field(default_factory=set)  # labels whose writes wait for the next run
     removing: dict[str, set[str] | None] = field(default_factory=dict)  # name -> labels to take it out of (None: all)
 
     @property
@@ -324,7 +312,7 @@ class Plan:
 
     @property
     def writes(self) -> list[tuple[Server, str]]:
-        return [(server, label) for server in self.servers for label in server.writes if label not in self.later]
+        return [(server, label) for server in self.servers for label in server.writes]
 
     @property
     def pending(self) -> list[Server]:
@@ -361,9 +349,6 @@ class Plan:
         if not lines:
             shared = [server for server in self.servers if not server.held]
             lines.append(f"MCP servers: {len(shared)} the same everywhere they go.")
-        waiting = sorted({label for server in self.servers for label in server.writes if label in self.later})
-        if waiting:
-            lines.append(f"  Writes to {', '.join(waiting)} wait for the background watcher or `agt share sync`.")
         held = [f"{server.name} ({server.held})" for server in self.servers if server.held]
         if held:
             lines.append("  Staying where they are: " + "; ".join(held) + ".")
@@ -375,7 +360,7 @@ class Plan:
 
     def digest_content(self) -> list[Any]:
         return sorted([server.name, server.decision.action if server.decision else "",
-                       sorted(label for label in server.writes if label not in self.later),
+                       sorted(server.writes),
                        sorted(version_of(copy) for copy in server.copies.values())] for server in self.servers)
 
 
@@ -394,15 +379,13 @@ def removal_only(plan: Plan, removing: dict[str, set[str]]) -> Plan:
     return dataclasses.replace(plan, servers=servers, removing={name: labels for name, labels in removing.items() if labels})
 
 
-def build(included: list[providers.Provider], current: State, options: Any, *, later: frozenset[str] = frozenset()) -> Plan:
+def build(included: list[providers.Provider], current: State, options: Any) -> Plan:
     """The servers in these folders and what a run does with each.
 
-    `options` is the share plan's (picks, answers). Writes to the CLIs in `later` wait for the next run that
-    allows them: a session hook leaves Claude to the watcher, since `claude mcp` takes seconds to start.
+    `options` is the share plan's (picks, answers).
     """
 
-    plan = Plan(by_label={provider.label: provider for provider in included},
-                later={provider.label for provider in included if provider.cli in later})
+    plan = Plan(by_label={provider.label: provider for provider in included})
     servers: dict[str, Server] = {}
     unreadable = set()
     helpers: dict[str, set[str]] = {}  # name -> the Claude folders where it signs in through a headersHelper
@@ -651,7 +634,7 @@ def apply(plan: Plan, current: State, run: str) -> list[Written]:
             # `agt share rm` (every copy) or a pick that leaves CLIs out (the copies agt made there).
             labels = plan.removing[item.name]
             gone = sorted(set(item.copies) if labels is None else labels & set(item.copies))
-            results = [_write_one(plan.by_label[label], item.name, None, run) for label in gone]
+            results = [report_completed(_write_one(plan.by_label[label], item.name, None, run)) for label in gone]
             done += results
             if labels is None:
                 if all(result.ok for result in results):
@@ -673,8 +656,8 @@ def apply(plan: Plan, current: State, run: str) -> list[Written]:
             record["copies"] = {label: version for label, version in record.get("copies", {}).items()
                                 if label not in decision.stopped}
         elif decision.action == engine.WRITE:
-            results = [_write_one(plan.by_label[label], item.name, item.source, run)
-                       for label in item.writes if label not in plan.later]
+            results = [report_completed(_write_one(plan.by_label[label], item.name, item.source, run))
+                       for label in item.writes]
             done += results
             if not all(result.ok for result in results):
                 continue
@@ -702,7 +685,3 @@ def attention(plan: Plan) -> list[dict[str, Any]]:
         found.append({"id": f"unreadable:mcp:{problem.partition(':')[0]}", "kind": "unreadable", "item": "mcp",
                       "who": "action", "message": f"agt can't read MCP servers in {problem}", "fix": []})
     return found
-
-
-def watched_files(included: list[providers.Provider]) -> list[Path]:
-    return [path for path in (config_file(provider) for provider in included) if path is not None]

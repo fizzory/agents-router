@@ -1,0 +1,27 @@
+{
+  "run": "fixture-failed",
+  "written": [],
+  "failed": [
+    {
+      "kind": "agents",
+      "name": "blocked",
+      "labels": [
+        "codex"
+      ],
+      "action": "copy",
+      "path": "<ROOT>/home/.codex/agents/blocked.toml",
+      "message": "couldn't write it (destination is read-only); the next run tries again"
+    }
+  ],
+  "conflicts": [],
+  "waiting": [],
+  "notes": [],
+  "replayed": [],
+  "settings": null,
+  "backups": null,
+  "git_exclude": [],
+  "git_exclude_kept": [],
+  "to_sync": 1,
+  "waits": 2,
+  "check_complete": true
+}

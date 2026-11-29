@@ -22,7 +22,7 @@ const copy = <T,>(value: T): T => structuredClone(value);
 export const envelope = (generation = 1): Envelope => ({ usage: copy(usage), error: null, reading: false, generation, update_version: null });
 
 type Handler = (payload: never) => void;
-const EVENTS = ['onAccountChecksStatus', 'onUsageUpdated', 'onSettingsStatus', 'onSettingsRefresh', 'onSettingsTarget', 'onSettingsHistory', 'onSettingsEdit', 'onPaneMenu', 'onInstallStatus', 'onUpdateStatus'] as const;
+const EVENTS = ['onShareSyncStatus', 'onAccountChecksStatus', 'onUsageUpdated', 'onSettingsStatus', 'onSettingsRefresh', 'onSettingsTarget', 'onSettingsHistory', 'onSettingsEdit', 'onPaneMenu', 'onInstallStatus', 'onUpdateStatus'] as const;
 type EventName = typeof EVENTS[number];
 
 export interface FakeOptions {
@@ -58,8 +58,10 @@ export function fakeSettingsApi(options: FakeOptions = {}) {
     accountsToggle: vi.fn((_runtime: string, account: string, enabled: boolean) => Promise.resolve({ ok: true, account, enabled } as unknown)),
     accountsLogin: vi.fn(() => Promise.resolve({ status: 'opened', copy_command: 'fake login command' })),
     accountsAdd: vi.fn((_runtime: string, _account: string) => Promise.resolve(undefined as unknown)),
+    shareSync: vi.fn(async () => ({ phase: 'idle' as const, run_id: 0 })),
+    getShareSyncStatus: vi.fn(() => Promise.resolve({ phase: 'idle', run_id: 0 })),
     shareList: vi.fn(() => Promise.resolve(copy(shareList) as unknown)),
-    shareStatus: vi.fn(() => Promise.resolve(copy(shareStatus) as unknown)),
+    shareStatus: vi.fn((_recordCheck?: boolean) => Promise.resolve(copy(shareStatus) as unknown)),
     shareKind: vi.fn((_kind: string, _enabled: boolean) => Promise.resolve({ kind: 'mcp', enabled: true, unchanged: true } as unknown)),
     sharePick: vi.fn(done),
     activityLog: vi.fn(() => Promise.resolve(copy(activity) as unknown)),
@@ -68,7 +70,7 @@ export function fakeSettingsApi(options: FakeOptions = {}) {
     getOpenAtLogin: vi.fn(() => Promise.resolve(false)),
     setOpenAtLogin: vi.fn((enabled: boolean) => Promise.resolve(enabled)),
     settingsVisible: vi.fn(() => Promise.resolve(options.visible ?? true)),
-    getSettingsTarget: vi.fn(() => Promise.resolve(options.target ?? { pane: 'general' })),
+    getSettingsTarget: vi.fn(() => Promise.resolve({ became_visible: true, pane: 'general', ...options.target })),
     showSettingMenu: vi.fn(done),
     showPaneMenu: vi.fn((_token: string, _actions: string[]) => done()),
     activityUndoSync: vi.fn(done),

@@ -77,7 +77,9 @@ def fixture_texts() -> dict[str, str]:
 
         def capture(name, argv, expected=0):
             out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            app_sync = argv == ["share", "sync", "--user-only"]
+            with patch.dict(os.environ, {"AGT_APP_SHARE_SYNC": "1"} if app_sync else {}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = cli.main([*argv, "--json"])
             if code != expected:
                 raise AssertionError(f"{argv}: exit {code}, expected {expected}: {err.getvalue()}")
@@ -99,6 +101,11 @@ def fixture_texts() -> dict[str, str]:
                 data = normalize(json.loads(out.getvalue()))
             except json.JSONDecodeError as error:
                 raise AssertionError(f"{argv}: not JSON: {out.getvalue()!r}") from error
+            if app_sync:
+                receipts = err.getvalue().splitlines()
+                for marker, key in [("1 0", "written"), ("0 1", "failed")]:
+                    if receipts.count("agt-share-progress " + marker) != len(data.get(key, [])):
+                        raise AssertionError(f"{name}: the app's {key} receipts differ from the final report")
             text = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
             result[name + ".json"] = text
 
@@ -175,8 +182,9 @@ def fixture_texts() -> dict[str, str]:
                     '---\nname: example\ndescription: Example agent\n---\nHelp with examples.\n', encoding="utf-8")
                 os.utime(home / ".claude" / "agents" / "example.md", (NOW - 60, NOW - 60))
                 from agents_router.share import settings
+                capture("share-sync-off", ["share", "sync", "--user-only"])
                 capture("share-status-off", ["share", "status", "--user-only"])
-                saved = settings.Settings(enabled=True, watcher=False, push_on_save=False,
+                saved = settings.Settings(enabled=True,
                                           folders=[settings.Folder("claude", home / ".claude", "claude"),
                                                    settings.Folder("codex", home / ".codex", "codex")])
                 settings.save(saved)
@@ -204,16 +212,26 @@ def fixture_texts() -> dict[str, str]:
                     source = home / ".claude/agents/example.md"
                     source.write_text(source.read_text() + "Updated example.\n", encoding="utf-8")
                     os.utime(source, (NOW - 60, NOW - 60))
-                    capture("share-sync-backed", ["share", "sync"])
+                    capture("share-sync-backed", ["share", "sync", "--user-only"])
                     capture("activity-log-backed", ["log", "--all", "--limit", "200"])
                     capture("share-undo", ["share", "undo", "agents/example"])
                 saved = settings.load()
                 saved.auto_copy = ()
                 settings.save(saved)
+                codex_instructions = home / ".codex/AGENTS.md"
+                codex_instructions.write_text("Codex instructions.\n", encoding="utf-8")
+                capture("share-status-grouped", ["share", "status", "--user-only"])
+                codex_instructions.unlink()
                 waiting = home / ".claude/agents/waiting.md"
                 waiting.write_text('---\nname: waiting\ndescription: Waiting agent\n---\nWait for a pick.\n', encoding="utf-8")
                 os.utime(waiting, (NOW - 60, NOW - 60))
-                capture("share-status-waiting", ["share", "status", "--user-only"])
+                capture("share-status-waiting", ["share", "status", "--user-only", "--record-check"])
+                original = source.read_bytes()
+                source.write_bytes(original + b"Just edited.\n")
+                os.utime(source, (NOW, NOW))
+                capture("share-status-incomplete", ["share", "status", "--user-only", "--record-check"])
+                source.write_bytes(original)
+                os.utime(source, (NOW - 60, NOW - 60))
                 # Relative home paths keep config's content revision deterministic.
                 user.write_text(user.read_text().replace(str(home), "~"), encoding="utf-8")
                 user.write_text(user.read_text() + '\n[usage]\nstatusline = true\n', encoding="utf-8")
@@ -227,6 +245,38 @@ def fixture_texts() -> dict[str, str]:
                 from agents_router import levels
                 synclog.refused(levels.SettingsError("Example invalid setting", file=project / ".agt/settings.local.toml", line=2), None)
                 capture("activity-log", ["log", "--all", "--limit", "200"])
+                # Exercise the producer's exit-1 partial report with one failed destination.
+                settings.save(saved)  # Restore the absolute fixture paths after the config capture.
+                with patch.object(apply, "new_run_id", return_value="fixture-empty"):
+                    capture("share-sync-empty", ["share", "sync", "--user-only"])
+                def edit_after_apply(*args, **kwargs):
+                    result = apply_plan(*args, **kwargs)
+                    source.write_bytes(original + b"Just edited.\n")
+                    os.utime(source, (NOW, NOW))
+                    return result
+
+                apply_plan = apply.apply
+                with patch.object(apply, "apply", edit_after_apply), patch.object(apply, "new_run_id", return_value="fixture-incomplete"):
+                    capture("share-sync-incomplete", ["share", "sync", "--user-only"])
+                source.write_bytes(original)
+                os.utime(source, (NOW - 60, NOW - 60))
+                saved.only.update({f"agents/{name}": ["claude", "codex"] for name in ("blocked", "ready")})
+                settings.save(saved)
+                original_write = apply._write_agent
+
+                def write_unless_blocked(change, *args):
+                    if change.name == "blocked":
+                        raise OSError("destination is read-only")
+                    return original_write(change, *args)
+
+                for name in ("blocked", "ready"):
+                    new = home / ".claude" / "agents" / (name + ".md")
+                    new.write_text(f"---\nname: {name}\ndescription: Example agent\n---\nHelp.\n", encoding="utf-8")
+                    os.utime(new, (NOW - 60, NOW - 60))
+                with patch.object(apply, "new_run_id", side_effect=["fixture-partial", "fixture-failed"]), \
+                        patch.object(apply, "_write_agent", write_unless_blocked):
+                    capture("share-sync-partial", ["share", "sync", "--user-only"], 1)
+                    capture("share-sync-failed", ["share", "sync", "--user-only"], 1)
                 # Keep a stale success, a fresh failure and never-checked accounts
                 # in one real cached-list document for the app's typed decoder.
                 with patch("time.time", return_value=CHECKED_AT + profiles.AUTH_TTL_SECONDS):

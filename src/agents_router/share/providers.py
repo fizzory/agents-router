@@ -216,22 +216,26 @@ def discovered_folders(config: Config, home: Path | None = None) -> list[tuple[s
 
 
 def candidates(config: Config, folders: list[tuple[str, Path]] | None = None, *, home: Path | None = None,
-               no_agy: bool = False) -> list[Candidate]:
+               no_agy: bool = False, counts: bool = True) -> list[Candidate]:
     """The folder list: every provider folder, suggested when its CLI is installed and it holds agents or skills.
 
     A folder whose agents are all left out (Kiro's KiroCrew agents) is still in use, so it's suggested as a target.
+    Without `counts`, no row says how many items it holds: the background check reads the folders it shares, and
+    counting reads every agent file.
     """
 
     home = home or Path.home()
     folders = discovered_folders(config, home) if folders is None else folders
     accounts = account_folders(config)
     agt_homes = str(homes_dir().resolve())
-    codex_home = next((folder for cli, folder in folders if cli == "codex"), default_primary("codex"))
-    disabled = exclude.codex_disabled_skills(codex_home)
+    disabled = None
+    if counts:
+        codex_home = next((folder for cli, folder in folders if cli == "codex"), default_primary("codex"))
+        disabled = exclude.codex_disabled_skills(codex_home)
     rows = []
     for provider in make_providers(folders, config, home):
         real = str(provider.folder.resolve())
-        counts = holds(provider, disabled)
+        held = holds(provider, disabled) if counts else {}
         reason = None
         if real == agt_homes or real.startswith(agt_homes + os.sep):
             reason = "agt's own account folders"
@@ -242,6 +246,6 @@ def candidates(config: Config, folders: list[tuple[str, Path]] | None = None, *,
         elif not provider.installed:
             reason = f"{BINARY[provider.cli]} isn't installed; run `agt setup` again after installing it"
         used = in_use(provider)
-        rows.append(Candidate(provider=provider, suggested=reason is None and used, reason=reason, holds=counts, in_use=used,
+        rows.append(Candidate(provider=provider, suggested=reason is None and used, reason=reason, holds=held, in_use=used,
                               missing_binary=reason is not None and not provider.installed and reason.startswith(BINARY[provider.cli])))
     return rows
