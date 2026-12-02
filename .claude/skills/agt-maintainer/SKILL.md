@@ -1,6 +1,6 @@
 ---
 name: agt-maintainer
-description: Maintain the Agents Router (agt) repository, its macOS app, and Fizzory's Orca plugins, Agent Roles and Agent Config Sync. Use for code, agent primitives, docs, tests, sandbox checks, reviews, or releases in this repository, including building, installing, updating, and troubleshooting the Orca plugins.
+description: Maintain the Agents Router (agt) repository, its macOS app, and Fizzory's Orca plugins, Agent Roles and Agent Config Sync. Use for code, agent primitives, docs, tests, sandbox checks, reviews, or releases in this repository, including building, releasing, installing, updating, rolling back, troubleshooting, recovering and removing the Orca plugins.
 ---
 
 # Maintaining Agents Router
@@ -33,7 +33,7 @@ Which docs move with which change:
 | Roles: the agents-router Roles section, setup's role step, `skills/orchestrator-*` | The cases in `tests/skill-evals/<skill>/` and its `triggers.json`; the skill gate in [references/release.md](references/release.md) |
 | The macOS app (`macos/`) | `macos/README.md`, the source for its contracts and commands; don't copy them here. |
 
-For Fizzory Agent Roles or Agent Config Sync in Orca, use [the Orca maintenance guide](references/orca-plugins.md) for packaging, native verification, installation, and ownership handoff.
+For Fizzory Agent Roles or Agent Config Sync in Orca, use [the Orca maintenance guide](references/orca-plugins.md) for changes and debugging, packaging, native verification, the build handoff and its release evidence, install, update and rollback, triage, state and ownership recovery, and removal.
 
 ## 3. Test
 
